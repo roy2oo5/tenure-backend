@@ -2,6 +2,7 @@ import { UserService } from '@/services/user.service';
 import { prisma } from '@/config/database';
 import { Role } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { RequestService } from '@/services/request.service';
 
 vi.mock('@/config/database', () => ({
   prisma: {
@@ -15,6 +16,13 @@ vi.mock('@/config/database', () => ({
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock('@/services/request.service', () => ({
+  RequestService: {
+    hasActiveRequests: vi.fn(),
   },
 }));
 
@@ -72,7 +80,11 @@ describe('UserService', () => {
       (prisma.user.findUnique as any).mockResolvedValue(null);
       (prisma.user.create as any).mockResolvedValue(mockDbUser);
 
-      const result = await UserService.register(mockUserData, 'device-id-123456');
+      const result = await UserService.register(
+        mockUserData,
+        'device-id-123456',
+        new Date('1990-01-01'),
+      );
 
       expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { email: mockUserData.email } });
       expect(bcrypt.hash).toHaveBeenCalledWith(mockUserData.password, 12);
@@ -96,7 +108,25 @@ describe('UserService', () => {
 
       (prisma.user.findUnique as any).mockResolvedValue(existingUser);
 
-      await expect(UserService.register(mockUserData, 'device-id-123456')).rejects.toThrow('Email address is already registered');
+      await expect(
+        UserService.register(mockUserData, 'device-id-123456', new Date('1990-01-01')),
+      ).rejects.toThrow('Email address is already registered');
+    });
+
+    it('should reject registration for a user under 18', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-10-31T12:00:00.000Z'));
+
+      await expect(
+        UserService.register(
+          { email: 'young@example.com', password: 'password123' },
+          'device-id-123456',
+          new Date('2008-11-01T00:00:00.000Z'),
+        ),
+      ).rejects.toThrow('You must be at least 18 years old to use this app.');
+      expect(prisma.user.create).not.toHaveBeenCalled();
+
+      vi.useRealTimers();
     });
   });
 
@@ -128,6 +158,35 @@ describe('UserService', () => {
       expect(prisma.user.create).not.toHaveBeenCalled();
       expect(result.token).toBe('mocked-jwt-token');
       expect(result.user.phone).toBe('9876543210');
+    });
+
+    it('should block login when the existing user is under 18', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-10-31T12:00:00.000Z'));
+
+      const existingUser = {
+        id: 123,
+        tenureId: 'AB123',
+        email: 'phone_9876543210@tenure.app',
+        phone: '9876543210',
+        password: 'hashedPassword123',
+        name: 'Young User',
+        role: Role.USER,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(existingUser as never);
+      vi.mocked(prisma.profile.findUnique).mockResolvedValueOnce({
+        dob: new Date('2008-11-01T00:00:00.000Z'),
+      } as never);
+
+      await expect(
+        UserService.authenticateByPhone('9876543210', 'device-id-123456'),
+      ).rejects.toThrow('You must be at least 18 years old to use this app.');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+
+      vi.useRealTimers();
     });
 
     it('should create a new user when phone is not registered', async () => {
@@ -272,6 +331,40 @@ describe('UserService', () => {
       expect(prisma.user.delete).toHaveBeenCalledWith({
         where: { id: 123 },
       });
+    });
+  });
+
+  describe('deleteOwnAccount', () => {
+    const transactionClient = {
+      $queryRaw: vi.fn(),
+      user: { delete: vi.fn() },
+    };
+
+    beforeEach(() => {
+      transactionClient.$queryRaw.mockResolvedValue([{ id: 123 }]);
+      transactionClient.user.delete.mockResolvedValue({});
+      (prisma.$transaction as any).mockImplementation((callback: any) =>
+        callback(transactionClient),
+      );
+    });
+
+    it('locks the account and blocks deletion when an active request exists', async () => {
+      vi.mocked(RequestService.hasActiveRequests).mockResolvedValue(true);
+
+      await expect(UserService.deleteOwnAccount(123)).rejects.toMatchObject({ statusCode: 409 });
+
+      const query = transactionClient.$queryRaw.mock.calls[0][0] as { strings: string[] };
+      expect(query.strings.join('?')).toContain('FOR UPDATE');
+      expect(RequestService.hasActiveRequests).toHaveBeenCalledWith(123, transactionClient);
+      expect(transactionClient.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes inside the locked transaction when no active request exists', async () => {
+      vi.mocked(RequestService.hasActiveRequests).mockResolvedValue(false);
+
+      await UserService.deleteOwnAccount(123);
+
+      expect(transactionClient.user.delete).toHaveBeenCalledWith({ where: { id: 123 } });
     });
   });
 

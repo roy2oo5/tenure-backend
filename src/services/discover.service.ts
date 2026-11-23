@@ -17,6 +17,7 @@ export type DiscoverSearchInput = {
   languages?: string[];
   latitude?: number | null;
   longitude?: number | null;
+  radiusKm?: number | null;
   gender?: 'all' | 'male' | 'female';
   ageRange?: 'all' | 'under30' | '30to45' | 'over45';
   hourlyRateRange?: 'all' | 'under70' | '70to200' | '200to300' | 'custom';
@@ -43,6 +44,8 @@ export type DiscoverMateResult = {
   rating: number;
   ratingCount: number;
   ratingByGender: ProfileRatingAggregate['byGender'];
+  showDistanceAndArea: boolean;
+  showGenderWiseRatings: boolean;
   categoryRates: Record<string, number>;
   languages: string[];
   vehicles: string[];
@@ -76,6 +79,7 @@ export type DiscoverMateResult = {
   travelDurationSeconds: number | null;
   latitude: number | null;
   longitude: number | null;
+  locationAvailable: boolean;
   saved: boolean;
   busyToday: boolean;
   activeSessionStatus: SessionStatus | null;
@@ -208,6 +212,23 @@ function distanceKmBetween(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return Math.round(earthRadiusKm * c * 10) / 10;
+}
+
+function matchesRadius(profile: Profile, input: DiscoverSearchInput): boolean {
+  if (input.radiusKm == null) return true;
+  if (!isValidCoordinate(profile.latitude, profile.longitude)) {
+    // Keep location-off supporters visible in the default Search view so the
+    // client can render their unavailable state. Explicit tighter distance
+    // filters still exclude them because their range cannot be verified.
+    return input.radiusKm >= 100;
+  }
+  const distanceKm = distanceKmBetween(
+    input.latitude,
+    input.longitude,
+    profile.latitude,
+    profile.longitude,
+  );
+  return distanceKm != null && distanceKm <= input.radiusKm;
 }
 
 function categoryRatesRecord(value: Profile['categoryRates']): Record<string, number> {
@@ -479,14 +500,16 @@ function toDiscoverMate(
     count: 0,
     byGender: { all: null, male: null, female: null, other: null },
   };
+  const showDistanceAndArea = profile.showDistanceAndArea !== false;
+  const showGenderWiseRatings = profile.showGenderWiseRatings === true;
   return {
     userId: profile.userId,
     tenureId: profile.user?.tenureId ?? 'Not assigned',
     fullName: profile.fullName,
     profilePhoto: getProfileAvatar(profile),
-    location: profile.location,
-    district: profile.district,
-    state: profile.state,
+    location: showDistanceAndArea ? profile.location : null,
+    district: showDistanceAndArea ? profile.district : '',
+    state: showDistanceAndArea ? profile.state : '',
     gender: profile.gender,
     dob: profile.dob ?? new Date('2000-01-01'),
     isMinor: profile.isMinor,
@@ -495,7 +518,11 @@ function toDiscoverMate(
     hourlyRate: rateForCategory(profile, category),
     rating: rating.average,
     ratingCount: rating.count,
-    ratingByGender: rating.byGender,
+    ratingByGender: showGenderWiseRatings
+      ? rating.byGender
+      : { all: rating.byGender.all, male: null, female: null, other: null },
+    showDistanceAndArea,
+    showGenderWiseRatings,
     categoryRates: canonicalCategoryRatesRecord(profile.categoryRates),
     languages: profile.languages ?? [],
     vehicles: profile.vehicles ?? [],
@@ -525,15 +552,14 @@ function toDiscoverMate(
     instantAvailableUntil: profile.instantAvailableUntil,
     instantCategories: profile.instantCategories ?? [],
     instantNote: profile.instantNote,
-    distanceKm: distanceKmBetween(
-      input.latitude,
-      input.longitude,
-      profile.latitude,
-      profile.longitude,
-    ),
+    distanceKm: showDistanceAndArea
+      ? distanceKmBetween(input.latitude, input.longitude, profile.latitude, profile.longitude)
+      : null,
     travelDurationSeconds: null,
-    latitude: profile.latitude,
-    longitude: profile.longitude,
+    latitude: showDistanceAndArea ? profile.latitude : null,
+    longitude: showDistanceAndArea ? profile.longitude : null,
+    locationAvailable:
+      showDistanceAndArea && isValidCoordinate(profile.latitude, profile.longitude),
     saved: savedMateIds.has(profile.userId),
     busyToday: activeSessionStatus != null,
     activeSessionStatus,
@@ -629,6 +655,12 @@ export class DiscoverService {
       categories: { isEmpty: false },
       user: {
         isActive: true,
+        authSessions: {
+          some: {
+            revokedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+        },
       },
     };
 
@@ -650,7 +682,8 @@ export class DiscoverService {
       .filter((profile) => matchesGender(profile.gender, input.gender ?? 'all'))
       .filter((profile) => matchesAgeRange(profile.dob ?? new Date('2000-01-01'), input.ageRange))
       .filter((profile) => matchesHourlyRate(rateForCategory(profile, input.category), input))
-      .filter((profile) => matchesVehiclePreferences(profile, input));
+      .filter((profile) => matchesVehiclePreferences(profile, input))
+      .filter((profile) => matchesRadius(profile, input));
     const activeSessionByUserId = await activeSessionStatusesForUsers(
       filteredProfiles.map((profile) => profile.userId),
     );
@@ -694,10 +727,19 @@ export class DiscoverService {
       where: { userId: targetUserId },
       include: { user: true },
     });
+    const activeLoginSession = await prisma.authSession.findFirst({
+      where: {
+        userId: targetUserId,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      select: { id: true },
+    });
 
     if (
       !profile ||
       !profile.user?.isActive ||
+      !activeLoginSession ||
       !(
         (profile.profileVisibility && isDiscoverableProfile(profile)) ||
         (!profile.isMinor &&
@@ -772,6 +814,12 @@ export class DiscoverService {
       instantAvailableUntil: { gt: new Date() },
       user: {
         isActive: true,
+        authSessions: {
+          some: {
+            revokedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+        },
       },
     };
 
@@ -793,7 +841,8 @@ export class DiscoverService {
       .filter((profile) => matchesGender(profile.gender, input.gender ?? 'all'))
       .filter((profile) => matchesAgeRange(profile.dob ?? new Date('2000-01-01'), input.ageRange))
       .filter((profile) => matchesHourlyRate(rateForCategory(profile, input.category), input))
-      .filter((profile) => matchesVehiclePreferences(profile, input));
+      .filter((profile) => matchesVehiclePreferences(profile, input))
+      .filter((profile) => matchesRadius(profile, input));
     const activeSessionByUserId = await activeSessionStatusesForUsers(
       filteredProfiles.map((profile) => profile.userId),
     );
@@ -832,7 +881,15 @@ export class DiscoverService {
         userId: { in: [...savedMateIds] },
         profileVisibility: true,
         categories: { isEmpty: false },
-        user: { isActive: true },
+        user: {
+          isActive: true,
+          authSessions: {
+            some: {
+              revokedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+          },
+        },
       },
       include: { user: { select: { tenureId: true, email: true, phone: true } } },
     });
@@ -843,7 +900,8 @@ export class DiscoverService {
       .filter(isDiscoverableProfile)
       .filter((profile) => profileMatchesCategory(profile.categories, input.category))
       .filter((profile) => matchesLanguages(profile, input.languages))
-      .filter((profile) => matchesVehiclePreferences(profile, input));
+      .filter((profile) => matchesVehiclePreferences(profile, input))
+      .filter((profile) => matchesRadius(profile, input));
     const activeSessionByUserId = await activeSessionStatusesForUsers(
       filteredProfiles.map((profile) => profile.userId),
     );

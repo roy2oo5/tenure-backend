@@ -82,25 +82,46 @@ export const genericUploadMiddleware = multer({
 export const aadhaarCredentialUploadMiddleware = multer({
   storage,
   fileFilter: (_req, file, cb) => {
-    const lowerName = file.originalname.toLowerCase();
-    const isZip =
-      lowerName.endsWith('.zip') &&
-      ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'].includes(
+    if (
+      !['application/zip', 'application/x-zip-compressed', 'application/octet-stream'].includes(
         file.mimetype,
-      );
-    const isSdJwtText =
-      lowerName.endsWith('sdjwt.txt') &&
-      [
-        'text/plain',
-        'application/octet-stream',
-        'application/zip',
-        'application/x-zip-compressed',
-      ].includes(file.mimetype);
-    if (!isZip && !isSdJwtText) {
+      )
+    ) {
       return cb(
-        new AppError('A ZIP or sdjwt.txt file from the Aadhaar app is expected.', 400) as any,
+        new AppError(
+          'Only PNG/JPG files from DigiLocker and ZIP files from the Aadhaar app are accepted.',
+          400,
+        ) as any,
         false,
       );
+    }
+    cb(null, true);
+  },
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+export const digiLockerImageUploadMiddleware = multer({
+  storage,
+  fileFilter: (_req, file, cb) => {
+    if (!['image/jpeg', 'image/png', 'application/octet-stream'].includes(file.mimetype)) {
+      return cb(
+        new AppError(
+          'Only PNG/JPG files from DigiLocker and ZIP files from the Aadhaar app are accepted.',
+          400,
+        ) as any,
+        false,
+      );
+    }
+    cb(null, true);
+  },
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+export const paymentQrUploadMiddleware = multer({
+  storage,
+  fileFilter: (_req, file, cb) => {
+    if (!['image/jpeg', 'image/png', 'application/octet-stream'].includes(file.mimetype)) {
+      return cb(new AppError('Only PNG or JPG payment QR images are accepted.', 400) as any, false);
     }
     cb(null, true);
   },

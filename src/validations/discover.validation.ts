@@ -21,6 +21,11 @@ export const discoverSearchSchema = z.object({
     longitude: optionalNumber,
     currentLatitude: optionalNumber,
     currentLongitude: optionalNumber,
+    radiusKm: z.preprocess(
+      (value) =>
+        value === undefined || value === null || value === '' ? undefined : Number(value),
+      z.number().positive().max(100).optional(),
+    ),
     gender: z.enum(['all', 'male', 'female']).optional(),
     ageRange: z.enum(['all', 'under30', '30to45', 'over45']).optional(),
     hourlyRateRange: z.enum(['all', 'under70', '70to200', '200to300', 'custom']).optional(),

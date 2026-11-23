@@ -46,15 +46,15 @@ const extendedProfileDefaults = {
   willingRequesterCar: null,
   interests: [],
   availableDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
-  availableTimeRange: '00:00 - 23:00',
+  availableTimeRange: '00:00 - 23:59',
   weeklyAvailability: {
-    MON: { start: '00:00', end: '23:00' },
-    TUE: { start: '00:00', end: '23:00' },
-    WED: { start: '00:00', end: '23:00' },
-    THU: { start: '00:00', end: '23:00' },
-    FRI: { start: '00:00', end: '23:00' },
-    SAT: { start: '00:00', end: '23:00' },
-    SUN: { start: '00:00', end: '23:00' },
+    MON: { start: '00:00', end: '23:59' },
+    TUE: { start: '00:00', end: '23:59' },
+    WED: { start: '00:00', end: '23:59' },
+    THU: { start: '00:00', end: '23:59' },
+    FRI: { start: '00:00', end: '23:59' },
+    SAT: { start: '00:00', end: '23:59' },
+    SUN: { start: '00:00', end: '23:59' },
   },
   bestTime: null,
   latitude: null,
@@ -77,6 +77,8 @@ const extendedProfileDefaults = {
   instantCategories: [],
   instantNote: null,
   profileVisibility: true,
+  showDistanceAndArea: true,
+  showGenderWiseRatings: false,
   notifyRequests: true,
   notifyChat: true,
   notifyReminders: true,
@@ -94,6 +96,44 @@ const extendedProfileDefaults = {
 describe('ProfileService', () => {
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('updates each profile privacy preference independently', async () => {
+    (prisma.profile.findUnique as any).mockResolvedValue({ userId: 123 });
+    (prisma.profile.update as any).mockResolvedValue({
+      userId: 123,
+      showDistanceAndArea: false,
+      showGenderWiseRatings: true,
+    });
+
+    await ProfileService.updatePrivacySettings(123, {
+      showDistanceAndArea: false,
+    });
+
+    expect(prisma.profile.update).toHaveBeenCalledWith({
+      where: { userId: 123 },
+      data: { showDistanceAndArea: false },
+    });
+  });
+
+  it('clears live coordinates when device location is turned off', async () => {
+    vi.mocked(prisma.profile.findUnique).mockResolvedValue({
+      userId: 123,
+      latitude: 12.9716,
+      longitude: 77.5946,
+    } as never);
+    vi.mocked(prisma.profile.update).mockResolvedValue({
+      userId: 123,
+      latitude: null,
+      longitude: null,
+    } as never);
+
+    await ProfileService.clearLocation(123);
+
+    expect(prisma.profile.update).toHaveBeenCalledWith({
+      where: { userId: 123 },
+      data: { latitude: null, longitude: null },
+    });
   });
 
   describe('upsertProfile', () => {
@@ -214,6 +254,8 @@ describe('ProfileService', () => {
           location: true,
           pinCode: true,
           profileVisibility: true,
+          showDistanceAndArea: true,
+          showGenderWiseRatings: true,
           notifyRequests: true,
           notifyChat: true,
           notifyReminders: true,
@@ -320,7 +362,7 @@ describe('ProfileService', () => {
       (prisma.profile.findUnique as any).mockResolvedValue(null);
 
       await expect(ProfileService.upsertProfile(123, mockProfileData)).rejects.toThrow(
-        'Age limitation is applicable',
+        'You must be at least 18 years old to use this app.',
       );
       expect(prisma.profile.upsert).not.toHaveBeenCalled();
 
@@ -396,15 +438,18 @@ describe('ProfileService', () => {
   });
 
   describe('storeAadhaarImageDetails', () => {
-    it('stores OCR fields without marking Aadhaar as verified', async () => {
+    it('stores DigiLocker OCR fields and marks Aadhaar as verified', async () => {
       const existing = {
         id: 2001,
         userId: 123,
         fullName: 'Vikas',
+        dob: new Date('2000-01-01T00:00:00.000Z'),
+        gender: 'Female',
         aadhaarVerified: false,
       };
+      const updated = { ...existing, aadhaarVerified: true, aadhaarMasked: 'XXXX XXXX 0391' };
       (prisma.profile.findUnique as any).mockResolvedValue(existing);
-      (prisma.profile.update as any).mockResolvedValue(existing);
+      (prisma.profile.update as any).mockResolvedValue(updated);
 
       const result = await ProfileService.storeAadhaarImageDetails(123, {
         name: 'Vikas',
@@ -422,12 +467,21 @@ describe('ProfileService', () => {
             gender: 'Male',
             maskedAadhaar: 'XXXX XXXX 0391',
             source: 'digilocker_image_ocr',
-            verified: false,
+            verified: true,
             scannedAt: expect.any(String),
           }),
+          aadhaarVerified: true,
+          aadhaarMasked: 'XXXX XXXX 0391',
+          aadhaarName: 'Vikas',
+          aadhaarAddress: null,
+          aadhaarVerificationMethod: 'digilocker',
+          dob: new Date('1999-01-27T00:00:00.000Z'),
+          gender: 'Male',
         },
       });
-      expect(result.details.verified).toBe(false);
+      expect(result.details.verified).toBe(true);
+      expect(result.profile.aadhaarVerified).toBe(true);
+      expect(result.updatedFields).toEqual(['dob', 'gender']);
     });
   });
 });

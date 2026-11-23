@@ -78,6 +78,51 @@ describe('RequestService', () => {
     vi.useRealTimers();
   });
 
+  describe('hasActiveRequests', () => {
+    it('uses effective request state for both request directions', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T08:00:00.000Z'));
+      (prisma.request.findMany as any).mockResolvedValue([
+        {
+          status: RequestStatus.PENDING,
+          fromDateTime: new Date('2027-06-20T09:00:00.000Z'),
+          instantBooking: false,
+          session: null,
+        },
+      ]);
+
+      await expect(RequestService.hasActiveRequests(3)).resolves.toBe(true);
+      expect(prisma.request.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            OR: [{ senderId: 3 }, { receiverId: 3 }],
+          }),
+        }),
+      );
+    });
+
+    it('ignores expired and ended requests', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T08:10:00.000Z'));
+      (prisma.request.findMany as any).mockResolvedValue([
+        {
+          status: RequestStatus.PENDING,
+          fromDateTime: new Date('2027-06-20T08:00:00.000Z'),
+          instantBooking: true,
+          responseDeadlineAt: new Date('2027-06-20T08:05:00.000Z'),
+          session: null,
+        },
+        {
+          status: RequestStatus.CONFIRMED,
+          fromDateTime: new Date('2027-06-20T08:00:00.000Z'),
+          session: { status: SessionStatus.ENDED },
+        },
+      ]);
+
+      await expect(RequestService.hasActiveRequests(3)).resolves.toBe(false);
+    });
+  });
+
   describe('Quick Pick', () => {
     const input = {
       category: 'Travel Companion',
@@ -247,7 +292,10 @@ describe('RequestService', () => {
         .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
       (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
 
-      const result = await RequestService.createQuickPick(1, input);
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        durationMinutes: null,
+      });
 
       expect(result.supporterCount).toBe(1);
       expect(prisma.request.createMany).toHaveBeenCalledWith({
@@ -256,9 +304,62 @@ describe('RequestService', () => {
             receiverId: 2,
             quotedHourlyRate: 400,
             instantBooking: true,
+            toDateTime: null,
             status: RequestStatus.PENDING,
           }),
         ],
+      });
+    });
+
+    it('dispatches only to supporters matching all applied More Filters', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T10:00:00.000Z'));
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+          gender: 'Female',
+          dob: new Date('1997-06-20T00:00:00.000Z'),
+          languages: ['Hindi', 'Kannada'],
+        },
+        {
+          userId: 3,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+          gender: 'Male',
+          dob: new Date('1997-06-20T00:00:00.000Z'),
+          languages: ['Hindi'],
+        },
+        {
+          userId: 4,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+          gender: 'Female',
+          dob: new Date('1970-06-20T00:00:00.000Z'),
+          languages: ['Hindi'],
+        },
+      ]);
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        gender: 'female',
+        minimumAge: 25,
+        maximumAge: 40,
+        languages: ['hindi', 'English'],
+      });
+
+      expect(result.supporterCount).toBe(1);
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ receiverId: 2 })],
       });
     });
 
@@ -288,6 +389,46 @@ describe('RequestService', () => {
       expect(result.responseDeadlineAt).toBe(deadline.toISOString());
       expect(prisma.request.createMany).toHaveBeenCalledWith({
         data: [expect.objectContaining({ responseDeadlineAt: deadline })],
+      });
+    });
+
+    it('creates a scheduled Quick Pick with the same matching flow', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T10:00:00.000Z'));
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+        },
+      ]);
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        responseTime: 30,
+        scheduledStartAt: '2027-06-21T12:00:00.000Z',
+      });
+
+      const scheduledStart = new Date('2027-06-21T12:00:00.000Z');
+      const scheduledEnd = new Date('2027-06-21T13:00:00.000Z');
+      const responseDeadline = new Date('2027-06-20T10:30:00.000Z');
+      expect(result.responseDeadlineAt).toBe(responseDeadline.toISOString());
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            receiverId: 2,
+            fromDateTime: scheduledStart,
+            toDateTime: scheduledEnd,
+            instantBooking: false,
+            responseDeadlineAt: responseDeadline,
+          }),
+        ],
       });
     });
 
@@ -457,13 +598,40 @@ describe('RequestService', () => {
       expect(result.responseTimeMinutes).toBe(5);
     });
 
-    it('waits until the response deadline even when every supporter declines early', async () => {
+    it('stops waiting when every supporter declines before the response deadline', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2027-06-20T10:04:00.000Z'));
       (prisma.request.findMany as any).mockResolvedValue([
         {
           id: 201,
           status: RequestStatus.DECLINED,
+          responseDeadlineAt: new Date('2027-06-20T10:05:00.000Z'),
+        },
+        {
+          id: 202,
+          status: RequestStatus.DECLINED,
+          responseDeadlineAt: new Date('2027-06-20T10:05:00.000Z'),
+        },
+      ]);
+
+      const result = await RequestService.getQuickPickStatus(1, 'group-id');
+
+      expect(result.state).toBe('all_rejected');
+      expect(result.supporter).toBeNull();
+    });
+
+    it('keeps waiting while at least one supporter has not responded', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T10:04:00.000Z'));
+      (prisma.request.findMany as any).mockResolvedValue([
+        {
+          id: 201,
+          status: RequestStatus.DECLINED,
+          responseDeadlineAt: new Date('2027-06-20T10:05:00.000Z'),
+        },
+        {
+          id: 202,
+          status: RequestStatus.PENDING,
           responseDeadlineAt: new Date('2027-06-20T10:05:00.000Z'),
         },
       ]);
@@ -1199,12 +1367,14 @@ describe('RequestService', () => {
       expect(result.sent[0].id).toBe(103);
       expect(result.sent[0].direction).toBe('sent');
       expect(result.sent[0].mateName).toBe('Jane Doe Profile');
+      expect(result.sent[0].activeInRequestSections).toBe(true);
 
       expect(result.received.length).toBe(1);
       expect(result.received[0].id).toBe(104);
       expect(result.received[0].direction).toBe('received');
       expect(result.received[0].mateName).toBe('John Smith Profile');
       expect(result.received[0].status).toBe('confirmed');
+      expect(result.received[0].activeInRequestSections).toBe(true);
     });
 
     it('should persist stale requests as expired and return them in history state', async () => {

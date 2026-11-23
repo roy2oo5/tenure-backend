@@ -5,6 +5,12 @@ import { prisma } from '../config/database';
 import { processAadhaarCredentialZip } from '../utils/aadhaar-credential';
 import { notifyNearbySupportersChanged } from '../services/websocket.service';
 import { ratingsForProfile } from '../services/profile-rating.service';
+import { enforceAgeRestriction } from '../utils/age-restriction';
+import {
+  UNSUPPORTED_IDENTITY_DOCUMENT_ERROR,
+  validateAadhaarZip,
+  validateDigiLockerImage,
+} from '../utils/identity-document';
 
 function parseAadhaarDob(value: string): Date | undefined {
   const parts = value.trim().split(/[-/]/);
@@ -12,15 +18,15 @@ function parseAadhaarDob(value: string): Date | undefined {
   const first = Number(parts[0]);
   const second = Number(parts[1]);
   const third = Number(parts[2]);
-  const [year, month, day] = parts[0].length === 4
-    ? [first, second, third]
-    : [third, second, first];
+  const [year, month, day] =
+    parts[0].length === 4 ? [first, second, third] : [third, second, first];
   const parsed = new Date(Date.UTC(year, month - 1, day));
   if (
     parsed.getUTCFullYear() !== year ||
     parsed.getUTCMonth() + 1 !== month ||
     parsed.getUTCDate() !== day
-  ) return undefined;
+  )
+    return undefined;
   return parsed;
 }
 
@@ -61,6 +67,21 @@ async function profileWithTenureId(userId: number, profile: object) {
 }
 
 export class ProfileController {
+  public static async updatePrivacySettings(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      if (!req.user) return next(new AppError('You are not authenticated.', 401));
+      const profile = await ProfileService.updatePrivacySettings(req.user.id, req.body);
+      await notifyNearbySupportersChanged(req.user.id);
+      res.status(200).json({ status: 'success', data: { profile } });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public static async verifySharedAadhaarCredential(
     req: Request,
     res: Response,
@@ -69,22 +90,15 @@ export class ProfileController {
     try {
       if (!req.user) return next(new AppError('You are not authenticated.', 401));
       const uploadedFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-      const credentialFile = req.file ?? uploadedFiles?.credential?.[0] ?? uploadedFiles?.CREDENTIAL?.[0];
+      const credentialFile =
+        req.file ?? uploadedFiles?.credential?.[0] ?? uploadedFiles?.CREDENTIAL?.[0];
       if (!credentialFile?.buffer) {
-        return next(new AppError('A ZIP or sdjwt.txt file from the Aadhaar app is expected.', 400));
+        return next(new AppError(UNSUPPORTED_IDENTITY_DOCUMENT_ERROR, 400));
       }
-      const hasZipSignature = credentialFile.buffer.length >= 4 &&
-        credentialFile.buffer[0] === 0x50 && credentialFile.buffer[1] === 0x4b &&
-        [0x03, 0x05, 0x07].includes(credentialFile.buffer[2]) &&
-        [0x04, 0x06, 0x08].includes(credentialFile.buffer[3]);
-      const lowerName = credentialFile.originalname.toLowerCase();
-      const isZip = lowerName.endsWith('.zip') && hasZipSignature;
-      const isSdJwtText = lowerName.endsWith('sdjwt.txt');
-      if (!isZip && !isSdJwtText) {
-        return next(new AppError('A ZIP or sdjwt.txt file from the Aadhaar app is expected.', 400));
-      }
+      validateAadhaarZip(credentialFile.buffer, req.body.sourcePackage);
       const profile = await prisma.profile.findUnique({ where: { userId: req.user.id } });
-      if (!profile) return next(new AppError('Complete your profile before Aadhaar verification.', 404));
+      if (!profile)
+        return next(new AppError('Complete your profile before Aadhaar verification.', 404));
       if (profile.aadhaarVerified) {
         res.status(200).json({
           status: 'success',
@@ -94,6 +108,7 @@ export class ProfileController {
               aadhaarVerified: true,
               aadhaarMasked: profile.aadhaarMasked,
               aadhaarName: profile.aadhaarName,
+              aadhaarVerificationMethod: profile.aadhaarVerificationMethod,
             },
             updatedFields: [],
             nameChoice: null,
@@ -104,11 +119,14 @@ export class ProfileController {
       }
       const claims = await processAadhaarCredentialZip(credentialFile.buffer);
       const aadhaarDob = parseAadhaarDob(claims.dob);
-      if (!aadhaarDob) return next(new AppError('The Aadhaar credential contains an invalid DOB.', 400));
+      if (!aadhaarDob)
+        return next(new AppError('The Aadhaar credential contains an invalid DOB.', 400));
+      enforceAgeRestriction(aadhaarDob);
       const maskedDigits = claims.maskedAadhaar.replace(/\D/g, '');
-      const masked = maskedDigits.length >= 4
-        ? `XXXX XXXX ${maskedDigits.slice(-4)}`
-        : claims.maskedAadhaar.trim();
+      const masked =
+        maskedDigits.length >= 4
+          ? `XXXX XXXX ${maskedDigits.slice(-4)}`
+          : claims.maskedAadhaar.trim();
       const dobChanged = !profile.dob || profile.dob.getTime() !== aadhaarDob.getTime();
       const genderChanged = normalizedGender(profile.gender) !== normalizedGender(claims.gender);
       const verifiedGender = (() => {
@@ -126,6 +144,7 @@ export class ProfileController {
             aadhaarMasked: masked,
             aadhaarName: claims.name.trim(),
             aadhaarAddress: claims.address,
+            aadhaarVerificationMethod: 'madhaar',
             ...(dobChanged ? { dob: aadhaarDob } : {}),
             ...(genderChanged ? { gender: verifiedGender } : {}),
           },
@@ -133,9 +152,12 @@ export class ProfileController {
         prisma.aadhaarCredentialVerification.upsert({
           where: { credentialHash: claims.credentialHash },
           create: {
-            userId: req.user.id, credentialHash: claims.credentialHash,
-            issuer: claims.issuer, extractedName: claims.name,
-            extractedDob: claims.dob, referenceId: claims.referenceId,
+            userId: req.user.id,
+            credentialHash: claims.credentialHash,
+            issuer: claims.issuer,
+            extractedName: claims.name,
+            extractedDob: claims.dob,
+            referenceId: claims.referenceId,
           },
           update: {},
         }),
@@ -148,11 +170,13 @@ export class ProfileController {
             aadhaarMasked: updatedProfile.aadhaarMasked,
             aadhaarName: updatedProfile.aadhaarName,
             aadhaarAddress: updatedProfile.aadhaarAddress,
+            aadhaarVerificationMethod: updatedProfile.aadhaarVerificationMethod,
             dob: updatedProfile.dob,
             gender: updatedProfile.gender,
           },
-          updatedFields: [dobChanged ? 'dob' : null, genderChanged ? 'gender' : null]
-            .filter((field): field is string => field !== null),
+          updatedFields: [dobChanged ? 'dob' : null, genderChanged ? 'gender' : null].filter(
+            (field): field is string => field !== null,
+          ),
           nameChoice: null,
           message: 'Aadhaar verified successfully.',
         },
@@ -208,11 +232,7 @@ export class ProfileController {
     }
   }
 
-  public static async saveAddress(
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> {
+  public static async saveAddress(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!req.user) return next(new AppError('You are not authenticated.', 401));
       const label = req.body.label?.toString().trim() ?? '';
@@ -268,14 +288,6 @@ export class ProfileController {
         prisma.savedAddress.update({
           where: { id: addressId },
           data: { isSelected: true },
-        }),
-        prisma.profile.update({
-          where: { userId: req.user.id },
-          data: {
-            latitude: address.latitude,
-            longitude: address.longitude,
-            location: address.label,
-          },
         }),
       ]);
       res.status(200).json({
@@ -340,7 +352,6 @@ export class ProfileController {
       next(error);
     }
   }
-
 
   /**
    * Upsert the current user's profile
@@ -431,7 +442,12 @@ export class ProfileController {
       } else if (Buffer.isBuffer(req.body)) {
         qrBuffer = req.body;
       } else {
-        return next(new AppError('Please provide a valid Aadhaar QR buffer or base64 string (qrBase64).', 400));
+        return next(
+          new AppError(
+            'Please provide a valid Aadhaar QR buffer or base64 string (qrBase64).',
+            400,
+          ),
+        );
       }
 
       const uidaiPublicKeyPem = req.body.publicKeyPem || process.env.UIDAI_PUBLIC_KEY_PEM;
@@ -453,10 +469,11 @@ export class ProfileController {
   ): Promise<void> {
     try {
       if (!req.user) return next(new AppError('You are not authenticated.', 401));
-      const result = await ProfileService.storeAadhaarImageDetails(
-        req.user.id,
-        req.body,
-      );
+      if (!req.file?.buffer) {
+        return next(new AppError(UNSUPPORTED_IDENTITY_DOCUMENT_ERROR, 400));
+      }
+      validateDigiLockerImage(req.file.buffer, req.body.sourcePackage);
+      const result = await ProfileService.storeAadhaarImageDetails(req.user.id, req.body);
       res.status(200).json({ status: 'success', data: result });
     } catch (error) {
       next(error);
@@ -474,6 +491,12 @@ export class ProfileController {
     try {
       if (!req.user) {
         return next(new AppError('You are not authenticated.', 401));
+      }
+      if (req.body.available === false) {
+        const profile = await ProfileService.clearLocation(req.user.id);
+        await notifyNearbySupportersChanged(req.user.id);
+        res.status(200).json({ status: 'success', data: { profile } });
+        return;
       }
       const { latitude, longitude, location } = req.body;
       if (latitude == null || longitude == null) {
@@ -510,8 +533,12 @@ export class ProfileController {
       const longitude = req.body.longitude == null ? undefined : Number(req.body.longitude);
       const timezoneOffsetMinutes =
         req.body.timezoneOffsetMinutes == null ? 0 : Number(req.body.timezoneOffsetMinutes);
-      if ((latitude !== undefined && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) ||
-          (longitude !== undefined && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180))) {
+      if (
+        (latitude !== undefined &&
+          (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) ||
+        (longitude !== undefined &&
+          (!Number.isFinite(longitude) || longitude < -180 || longitude > 180))
+      ) {
         return next(new AppError('Invalid latitude or longitude.', 400));
       }
       if (!Number.isInteger(timezoneOffsetMinutes) || Math.abs(timezoneOffsetMinutes) > 14 * 60) {

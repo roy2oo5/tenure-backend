@@ -12,9 +12,17 @@ import { UploadService } from './upload.service';
 // The 12-hour limit applies to one uninterrupted running period. A resumed
 // session keeps its accumulated billable time and receives a new 12-hour run.
 const MAX_CONTINUOUS_SESSION_SECONDS = 12 * 60 * 60;
+const PAUSED_SESSION_AUTO_END_MS = 8 * 60 * 60 * 1000;
+const PAUSED_SESSION_AUTO_END_STATUSES = [
+  SessionStatus.PAUSED,
+  SessionStatus.RESUME_REQUESTED,
+  SessionStatus.END_REQUESTED,
+];
 const AUTO_PAUSE_RETRY_MS = 60_000;
 let autoPauseTimer: NodeJS.Timeout | null = null;
 let scheduledAutoPauseAt: number | null = null;
+let pausedSessionAutoEndTimer: NodeJS.Timeout | null = null;
+let scheduledPausedSessionAutoEndAt: number | null = null;
 
 async function purgeEndedMeetingChat(requestId: number, participantIds: number[]): Promise<void> {
   const storedMedia = await prisma.message.findMany({
@@ -84,6 +92,7 @@ export type MappedSession = {
   status: 'running' | 'pause_requested' | 'paused' | 'resume_requested' | 'end_requested' | 'ended';
   startedAt: number;
   endedAt: number | null;
+  pauseAutoEndAt: number | null;
   fromDateTime: string;
   toDateTime: string;
   elapsedSec: number;
@@ -94,6 +103,7 @@ export type MappedSession = {
   hourlyRate: number;
   billingAmount: number;
   paymentReceiverUpiId: string | null;
+  paymentReceiverQrAvailable: boolean;
   lastActionBy: number | null;
   endReason: string | null;
   postMeet: {
@@ -187,6 +197,14 @@ async function mapSession(session: any, currentUserId: number): Promise<MappedSe
       ? Number(request.extraSupportAmount)
       : 0;
   const billingAmount = parseFloat((supportAmount + extraSupportAmount).toFixed(2));
+  const paymentQr =
+    isSender && session.status === SessionStatus.ENDED
+      ? await prisma.paymentQr.findFirst({
+          where: { ownerId: session.receiverId },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        })
+      : null;
 
   let statusMapped: MappedSession['status'] = 'running';
   switch (session.status) {
@@ -218,6 +236,7 @@ async function mapSession(session: any, currentUserId: number): Promise<MappedSe
     status: statusMapped,
     startedAt: session.startedAt.getTime(),
     endedAt: session.endedAt ? session.endedAt.getTime() : null,
+    pauseAutoEndAt: session.pauseAutoEndAt ? session.pauseAutoEndAt.getTime() : null,
     fromDateTime: request?.fromDateTime?.toISOString() ?? session.startedAt.toISOString(),
     toDateTime:
       request?.toDateTime?.toISOString() ?? (session.endedAt ?? session.startedAt).toISOString(),
@@ -229,6 +248,7 @@ async function mapSession(session: any, currentUserId: number): Promise<MappedSe
     hourlyRate,
     billingAmount,
     paymentReceiverUpiId: isSender ? (partner?.profile?.defaultUpiId ?? null) : null,
+    paymentReceiverQrAvailable: paymentQr != null,
     lastActionBy: session.lastActionBy,
     endReason: session.endReason ?? null,
     postMeet: {
@@ -272,6 +292,46 @@ function armSessionAutoPause(deadline: Date): void {
   autoPauseTimer.unref();
 }
 
+function armPausedSessionAutoEnd(deadline: Date): void {
+  const wakeAt = deadline.getTime();
+  if (
+    pausedSessionAutoEndTimer &&
+    scheduledPausedSessionAutoEndAt !== null &&
+    scheduledPausedSessionAutoEndAt <= wakeAt
+  ) {
+    return;
+  }
+  if (pausedSessionAutoEndTimer) clearTimeout(pausedSessionAutoEndTimer);
+  scheduledPausedSessionAutoEndAt = wakeAt;
+  pausedSessionAutoEndTimer = setTimeout(
+    () => {
+      pausedSessionAutoEndTimer = null;
+      scheduledPausedSessionAutoEndAt = null;
+      void runPausedSessionAutoEndAndScheduleNext();
+    },
+    Math.max(0, wakeAt - Date.now()),
+  );
+  pausedSessionAutoEndTimer.unref();
+}
+
+async function runPausedSessionAutoEndAndScheduleNext(): Promise<void> {
+  try {
+    await SessionService.autoEndOverduePausedSessions();
+    const next = await prisma.session.findFirst({
+      where: {
+        status: { in: PAUSED_SESSION_AUTO_END_STATUSES },
+        pauseAutoEndAt: { not: null },
+      },
+      orderBy: { pauseAutoEndAt: 'asc' },
+      select: { pauseAutoEndAt: true },
+    });
+    if (next?.pauseAutoEndAt) armPausedSessionAutoEnd(next.pauseAutoEndAt);
+  } catch (error) {
+    console.error('Paused session auto-end failed:', error);
+    armPausedSessionAutoEnd(new Date(Date.now() + AUTO_PAUSE_RETRY_MS));
+  }
+}
+
 async function runSessionAutoPauseAndScheduleNext(): Promise<void> {
   try {
     await SessionService.autoPauseOverdueSessions();
@@ -307,11 +367,122 @@ export function scheduleSessionAutoPause(lastTimerStart: Date, _totalElapsedSeco
   armSessionAutoPause(new Date(lastTimerStart.getTime() + MAX_CONTINUOUS_SESSION_SECONDS * 1000));
 }
 
+export function schedulePausedSessionAutoEnd(deadline: Date): void {
+  armPausedSessionAutoEnd(deadline);
+}
+
 export function startSessionAutoPauseScheduler(): void {
   void runSessionAutoPauseAndScheduleNext();
+  void runPausedSessionAutoEndAndScheduleNext();
+}
+
+async function publishEndedSession(
+  session: any,
+  autoEndMessage?: string,
+): Promise<{ mappedSender: MappedSession; mappedReceiver: MappedSession }> {
+  await purgeEndedMeetingChat(session.requestId, [session.senderId, session.receiverId]);
+  await restoreReadyNow([session.senderId, session.receiverId]);
+  sendGlobalToAll({
+    event: 'busy_now_changed',
+    userIds: [session.senderId, session.receiverId],
+    busyNow: false,
+  });
+
+  const [mappedSender, mappedReceiver] = await Promise.all([
+    mapSession(session, session.senderId),
+    mapSession(session, session.receiverId),
+  ]);
+  broadcastSessionUpdate(session, mappedSender, mappedReceiver);
+
+  if (autoEndMessage) {
+    const notificationResults = await Promise.allSettled([
+      NotificationService.createNotification(
+        session.senderId,
+        'session_auto_ended',
+        autoEndMessage,
+      ),
+      NotificationService.createNotification(
+        session.receiverId,
+        'session_auto_ended',
+        autoEndMessage,
+      ),
+    ]);
+    for (const result of notificationResults) {
+      if (result.status === 'rejected') {
+        console.error('Failed to create paused session auto-end notification:', result.reason);
+      }
+    }
+  }
+
+  try {
+    await NotificationService.createNotification(
+      session.senderId,
+      'payment_sent',
+      `you paid ${mappedSender.billingAmount} to ${mappedSender.mateName}`,
+      session.receiverId,
+    );
+    await NotificationService.createNotification(
+      session.receiverId,
+      'payment_received',
+      `you received ${mappedReceiver.billingAmount} from ${mappedReceiver.mateName}`,
+      session.senderId,
+    );
+  } catch (notifErr: any) {
+    console.error('Failed to create session billing notifications:', notifErr.message);
+  }
+
+  return { mappedSender, mappedReceiver };
 }
 
 export class SessionService {
+  public static async autoEndOverduePausedSessions(now = new Date()): Promise<number> {
+    const overdueSessions = await prisma.session.findMany({
+      where: {
+        status: { in: PAUSED_SESSION_AUTO_END_STATUSES },
+        pauseAutoEndAt: { lte: now },
+      },
+    });
+    let endedCount = 0;
+
+    for (const session of overdueSessions) {
+      if (!session.pauseAutoEndAt || session.pauseAutoEndAt > now) continue;
+      const endReason = 'Automatically ended after remaining paused for 8 hours.';
+      const result = await prisma.session.updateMany({
+        where: {
+          id: session.id,
+          status: { in: PAUSED_SESSION_AUTO_END_STATUSES },
+          pauseAutoEndAt: { lte: now },
+        },
+        data: {
+          status: SessionStatus.ENDED,
+          endedAt: now,
+          pauseAutoEndAt: null,
+          lastTimerStart: null,
+          lastActionBy: null,
+          endReason,
+        },
+      });
+      if (result.count === 0) continue;
+
+      const updated = {
+        ...session,
+        status: SessionStatus.ENDED,
+        endedAt: now,
+        pauseAutoEndAt: null,
+        lastTimerStart: null,
+        lastActionBy: null,
+        endReason,
+      };
+      await publishEndedSession(
+        updated,
+        'Your support session was automatically ended after remaining paused for 8 hours.',
+      );
+      endedCount += 1;
+    }
+
+    return endedCount;
+  }
+
   public static async autoPauseOverdueSessions(now = new Date()): Promise<number> {
     const activeSessions = await prisma.session.findMany({
       where: {
@@ -346,6 +517,7 @@ export class SessionService {
           status: SessionStatus.PAUSED,
           totalElapsedSeconds: session.totalElapsedSeconds + additionalSeconds,
           lastTimerStart: null,
+          pauseAutoEndAt: new Date(now.getTime() + PAUSED_SESSION_AUTO_END_MS),
           lastActionBy: null,
         },
       });
@@ -356,6 +528,7 @@ export class SessionService {
         status: SessionStatus.PAUSED,
         totalElapsedSeconds: session.totalElapsedSeconds + additionalSeconds,
         lastTimerStart: null,
+        pauseAutoEndAt: new Date(now.getTime() + PAUSED_SESSION_AUTO_END_MS),
         lastActionBy: null,
       };
       const [mappedSender, mappedReceiver] = await Promise.all([
@@ -368,6 +541,7 @@ export class SessionService {
         NotificationService.createNotification(updated.senderId, 'session_auto_paused', message),
         NotificationService.createNotification(updated.receiverId, 'session_auto_paused', message),
       ]);
+      schedulePausedSessionAutoEnd(updated.pauseAutoEndAt);
       pausedCount += 1;
     }
     return pausedCount;
@@ -395,7 +569,7 @@ export class SessionService {
     }
     const session = await SessionService.endedParticipantSession(userId, requestId);
     if (session.senderId !== userId) {
-      throw new AppError('Only the beneficiary can submit a review', 403);
+      throw new AppError('Only the requester can submit a review', 403);
     }
     const updated = await prisma.session.update({
       where: { requestId },
@@ -418,8 +592,12 @@ export class SessionService {
       select: { defaultUpiId: true, upiIds: true },
     });
     const usesUpi = paymentMode === 'upi' || paymentMode === 'qr';
-    const paymentUpiId = usesUpi ? (receiverProfile?.defaultUpiId ?? null) : null;
-    if (usesUpi && (!paymentUpiId || !receiverProfile?.upiIds.includes(paymentUpiId))) {
+    const configuredUpiId = receiverProfile?.defaultUpiId ?? null;
+    const paymentUpiId =
+      usesUpi && configuredUpiId && receiverProfile?.upiIds.includes(configuredUpiId)
+        ? configuredUpiId
+        : null;
+    if (paymentMode === 'qr' && !paymentUpiId) {
       throw new AppError('The supporter has not configured a default UPI ID', 400);
     }
     const updated = await prisma.session.update({
@@ -580,6 +758,7 @@ export class SessionService {
 
     // Accumulate elapsed seconds
     const now = new Date();
+    const pauseAutoEndAt = new Date(now.getTime() + PAUSED_SESSION_AUTO_END_MS);
     let additionalSeconds = 0;
     if (session.lastTimerStart) {
       additionalSeconds = Math.floor((now.getTime() - session.lastTimerStart.getTime()) / 1000);
@@ -591,6 +770,7 @@ export class SessionService {
         status: SessionStatus.PAUSED,
         totalElapsedSeconds: session.totalElapsedSeconds + additionalSeconds,
         lastTimerStart: null,
+        pauseAutoEndAt,
         lastActionBy: null,
       },
     });
@@ -598,6 +778,7 @@ export class SessionService {
     const mappedSender = await mapSession(updated, updated.senderId);
     const mappedReceiver = await mapSession(updated, updated.receiverId);
     broadcastSessionUpdate(updated, mappedSender, mappedReceiver);
+    schedulePausedSessionAutoEnd(pauseAutoEndAt);
 
     return mapSession(updated, userId);
   }
@@ -660,6 +841,7 @@ export class SessionService {
       data: {
         status: SessionStatus.RUNNING,
         lastTimerStart: new Date(),
+        pauseAutoEndAt: null,
         lastActionBy: null,
       },
     });
@@ -695,7 +877,7 @@ export class SessionService {
     }
 
     // The receiver is the supporter and may end immediately. The sender is
-    // the beneficiary, whose end request must be confirmed by the supporter.
+    // the requester, whose end request must be confirmed by the supporter.
     if (userId === session.senderId) {
       if (session.status === SessionStatus.END_REQUESTED) {
         return mapSession(session, userId);
@@ -754,47 +936,15 @@ export class SessionService {
         status: SessionStatus.ENDED,
         totalElapsedSeconds: session.totalElapsedSeconds + additionalSeconds,
         lastTimerStart: null,
+        pauseAutoEndAt: null,
         endedAt: now,
         lastActionBy: null,
         endReason: endReason?.trim() || session.endReason || null,
       },
     });
 
-    await purgeEndedMeetingChat(updated.requestId, [updated.senderId, updated.receiverId]);
-
-    await restoreReadyNow([updated.senderId, updated.receiverId]);
-    sendGlobalToAll({
-      event: 'busy_now_changed',
-      userIds: [updated.senderId, updated.receiverId],
-      busyNow: false,
-    });
-
-    // Also update request status to cancel or expire if finished
-    // But since session has finished, we can just keep request status as confirmed, or keep request state.
-    // Let's map it.
-    const mappedSender = await mapSession(updated, updated.senderId);
-    const mappedReceiver = await mapSession(updated, updated.receiverId);
-    broadcastSessionUpdate(updated, mappedSender, mappedReceiver);
-
-    // Create notifications for billing
-    try {
-      await NotificationService.createNotification(
-        updated.senderId,
-        'payment_sent',
-        `you paid ${mappedSender.billingAmount} to ${mappedSender.mateName}`,
-        updated.receiverId,
-      );
-      await NotificationService.createNotification(
-        updated.receiverId,
-        'payment_received',
-        `you received ${mappedReceiver.billingAmount} from ${mappedReceiver.mateName}`,
-        updated.senderId,
-      );
-    } catch (notifErr: any) {
-      console.error('Failed to create session billing notifications:', notifErr.message);
-    }
-
-    return mapSession(updated, updated.receiverId);
+    const { mappedReceiver } = await publishEndedSession(updated);
+    return mappedReceiver;
   }
 
   public static async getSession(userId: number, requestId: number): Promise<MappedSession> {

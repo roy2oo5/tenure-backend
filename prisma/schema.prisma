@@ -44,81 +44,97 @@ model User {
   savedAddresses                 SavedAddress[]
   aadhaarCredentialVerifications AadhaarCredentialVerification[]
   authSessions                   AuthSession[]
+  paymentQrs                     PaymentQr[]
   createdAt                      DateTime                        @default(now()) @map("created_at")
   updatedAt                      DateTime                        @updatedAt @map("updated_at")
 
   @@map("users")
 }
 
+model PaymentQr {
+  id         Int      @id @default(autoincrement())
+  ownerId    Int      @unique @map("owner_id")
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  imageUrl   String   @map("image_url")
+  qrPayload  String   @map("qr_payload")
+  sourceApp  String   @map("source_app")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("payment_qrs")
+}
+
 model Profile {
-  id                     Int       @id @default(autoincrement())
-  userId                 Int       @unique @map("user_id")
-  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profilePhoto           String?   @map("profile_photo")
-  fullName               String    @map("full_name")
-  dob                    DateTime? @map("dob") @db.Date
-  isMinor                Boolean   @default(false) @map("is_minor")
-  gender                 String?
-  location               String?
-  country                String
-  state                  String
-  district               String
-  pinCode                String    @map("pin_code")
-  latitude               Float?
-  longitude              Float?
-  languages              String[]
-  categories             String[]
-  hourlyRate             Float?    @map("hourly_rate")
-  categoryRates          Json?     @map("category_rates")
-  about                  String?
-  vibes                  String[]  @default([])
-  professions            String[]  @default([])
-  qualification          String?
-  bloodGroup             String?   @map("blood_group")
-  vehicles               String[]  @default([])
-  canRideBike            Boolean?  @map("can_ride_bike")
-  willingRequesterBike   Boolean?  @map("willing_requester_bike")
-  canDriveCar            Boolean?  @map("can_drive_car")
-  willingRequesterCar    Boolean?  @map("willing_requester_car")
-  interests              String[]  @default([])
-  availableDays          String[]  @default([]) @map("available_days")
-  availableTimeRange     String?   @map("available_time_range")
-  weeklyAvailability     Json?     @map("weekly_availability")
-  bestTime               String?   @map("best_time")
-  comfortPreferredPlaces String?   @map("comfort_preferred_places")
-  comfortTravelRange     String?   @map("comfort_travel_range")
-  comfortWith            String?   @map("comfort_with")
-  comfortNotWith         String?   @map("comfort_not_with")
-  aadhaarVerified        Boolean   @default(false) @map("aadhaar_verified")
-  aadhaarMasked          String?   @map("aadhaar_masked")
-  aadhaarName            String?   @map("aadhaar_name")
-  aadhaarAddress         String?   @map("aadhaar_address")
-  aadhaarImageDetails    Json?     @map("aadhaar_image_details")
-  gallery                String[]  @default([])
-  livePhotoUrl           String?   @map("live_photo_url")
-  instagram              String?
-  facebook               String?
-  youtube                String?
-  website                String?
-  contactEmail           String?   @map("contact_email")
-  whatsappUsername       String?   @map("whatsapp_username")
-  whatsappNumber         String?   @map("whatsapp_number")
-  instantAvailable       Boolean   @default(false) @map("instant_available")
-  readyNowEnabled        Boolean   @default(false) @map("ready_now_enabled")
-  instantAvailableUntil  DateTime? @map("instant_available_until")
-  instantCategories      String[]  @default([]) @map("instant_categories")
-  instantNote            String?   @map("instant_note")
-  profileVisibility      Boolean   @default(true) @map("profile_visibility")
-  notifyRequests         Boolean   @default(true) @map("notify_requests")
-  notifyChat             Boolean   @default(true) @map("notify_chat")
-  notifyReminders        Boolean   @default(true) @map("notify_reminders")
-  emergencyName          String?   @map("emergency_name")
-  emergencyPhone         String?   @map("emergency_phone")
-  emergencyRelation      String?   @map("emergency_relation")
-  upiIds                 String[]  @default([]) @map("upi_ids")
-  defaultUpiId           String?   @map("default_upi_id")
-  createdAt              DateTime  @default(now()) @map("created_at")
-  updatedAt              DateTime  @updatedAt @map("updated_at")
+  id                        Int       @id @default(autoincrement())
+  userId                    Int       @unique @map("user_id")
+  user                      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profilePhoto              String?   @map("profile_photo")
+  fullName                  String    @map("full_name")
+  dob                       DateTime? @map("dob") @db.Date
+  isMinor                   Boolean   @default(false) @map("is_minor")
+  gender                    String?
+  location                  String?
+  country                   String
+  state                     String
+  district                  String
+  pinCode                   String    @map("pin_code")
+  latitude                  Float?
+  longitude                 Float?
+  languages                 String[]
+  categories                String[]
+  hourlyRate                Float?    @map("hourly_rate")
+  categoryRates             Json?     @map("category_rates")
+  about                     String?
+  vibes                     String[]  @default([])
+  professions               String[]  @default([])
+  qualification             String?
+  bloodGroup                String?   @map("blood_group")
+  vehicles                  String[]  @default([])
+  canRideBike               Boolean?  @map("can_ride_bike")
+  willingRequesterBike      Boolean?  @map("willing_requester_bike")
+  canDriveCar               Boolean?  @map("can_drive_car")
+  willingRequesterCar       Boolean?  @map("willing_requester_car")
+  interests                 String[]  @default([])
+  availableDays             String[]  @default([]) @map("available_days")
+  availableTimeRange        String?   @map("available_time_range")
+  weeklyAvailability        Json?     @map("weekly_availability")
+  bestTime                  String?   @map("best_time")
+  comfortPreferredPlaces    String?   @map("comfort_preferred_places")
+  comfortTravelRange        String?   @map("comfort_travel_range")
+  comfortWith               String?   @map("comfort_with")
+  comfortNotWith            String?   @map("comfort_not_with")
+  aadhaarVerified           Boolean   @default(false) @map("aadhaar_verified")
+  aadhaarMasked             String?   @map("aadhaar_masked")
+  aadhaarName               String?   @map("aadhaar_name")
+  aadhaarAddress            String?   @map("aadhaar_address")
+  aadhaarVerificationMethod String?   @map("aadhaar_verification_method")
+  aadhaarImageDetails       Json?     @map("aadhaar_image_details")
+  gallery                   String[]  @default([])
+  livePhotoUrl              String?   @map("live_photo_url")
+  instagram                 String?
+  facebook                  String?
+  youtube                   String?
+  website                   String?
+  contactEmail              String?   @map("contact_email")
+  whatsappUsername          String?   @map("whatsapp_username")
+  whatsappNumber            String?   @map("whatsapp_number")
+  instantAvailable          Boolean   @default(false) @map("instant_available")
+  readyNowEnabled           Boolean   @default(false) @map("ready_now_enabled")
+  instantAvailableUntil     DateTime? @map("instant_available_until")
+  instantCategories         String[]  @default([]) @map("instant_categories")
+  instantNote               String?   @map("instant_note")
+  profileVisibility         Boolean   @default(true) @map("profile_visibility")
+  showDistanceAndArea       Boolean   @default(true) @map("show_distance_and_area")
+  showGenderWiseRatings     Boolean   @default(false) @map("show_gender_wise_ratings")
+  notifyRequests            Boolean   @default(true) @map("notify_requests")
+  notifyChat                Boolean   @default(true) @map("notify_chat")
+  notifyReminders           Boolean   @default(true) @map("notify_reminders")
+  emergencyName             String?   @map("emergency_name")
+  emergencyPhone            String?   @map("emergency_phone")
+  emergencyRelation         String?   @map("emergency_relation")
+  upiIds                    String[]  @default([]) @map("upi_ids")
+  defaultUpiId              String?   @map("default_upi_id")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
 
   @@index([district])
   @@index([instantAvailable, instantAvailableUntil])
@@ -135,58 +151,58 @@ enum RequestStatus {
 }
 
 model Request {
-  id                        Int           @id @default(autoincrement())
-  senderId                  Int           @map("sender_id")
-  receiverId                Int           @map("receiver_id")
-  sender                    User          @relation("SentRequests", fields: [senderId], references: [id], onDelete: Cascade)
-  receiver                  User          @relation("ReceivedRequests", fields: [receiverId], references: [id], onDelete: Cascade)
-  categoryId                String        @map("category_id")
-  categoryLabel             String        @map("category_label")
-  meetLocation              String        @map("meet_location")
-  meetLocationLatitude      Float?        @map("meet_location_latitude")
-  meetLocationLongitude     Float?        @map("meet_location_longitude")
-  fromDateTime              DateTime      @map("from_date_time")
-  toDateTime                DateTime?     @map("to_date_time")
-  timezoneOffsetMinutes     Int           @default(0) @map("timezone_offset_minutes")
-  instantBooking            Boolean       @default(false) @map("instant_booking")
-  quickPickGroupId          String?       @map("quick_pick_group_id")
-  responseDeadlineAt        DateTime?     @map("response_deadline_at")
-  message                   String?       @default("")
-  bookingFor                String        @default("self") @map("booking_for")
-  beneficiaryName           String?       @map("beneficiary_name")
-  beneficiaryPhone          String?       @map("beneficiary_phone")
-  beneficiaryRelation       String?       @map("beneficiary_relation")
-  beneficiaryNote           String?       @map("beneficiary_note")
-  readyToPayTravelCharges   Boolean       @default(false) @map("ready_to_pay_travel_charges")
-  readyToPayTip             Boolean       @default(false) @map("ready_to_pay_tip")
-  extraSupportAmount        Float?        @map("extra_support_amount")
-  needsMateVehicle          Boolean       @default(false) @map("needs_mate_vehicle")
-  offersRequesterVehicle    Boolean       @default(false) @map("offers_requester_vehicle")
-  neededMateVehicleTypes    String[]      @default([]) @map("needed_mate_vehicle_types")
-  offeredRequesterVehicleType String?     @map("offered_requester_vehicle_type")
-  supporterTravelMode       String?       @map("supporter_travel_mode")
-  quotedHourlyRate          Float?        @map("quoted_hourly_rate")
-  scheduledReminderSentAt   DateTime?     @map("scheduled_reminder_sent_at")
-  status                    RequestStatus @default(PENDING)
-  messages                  Message[]     @relation("RequestMessages")
-  reports                   Report[]
-  session                   Session?
-  otp                       String?       @map("otp")
-  senderCurrentLatitude     Float?        @map("sender_current_latitude")
-  senderCurrentLongitude    Float?        @map("sender_current_longitude")
-  senderLocationUpdatedAt   DateTime?     @map("sender_location_updated_at")
-  receiverCurrentLatitude   Float?        @map("receiver_current_latitude")
-  receiverCurrentLongitude  Float?        @map("receiver_current_longitude")
-  receiverLocationUpdatedAt DateTime?     @map("receiver_location_updated_at")
-  cancelledAt               DateTime?     @map("cancelled_at")
-  cancelledById             Int?          @map("cancelled_by_id")
-  cancellationFee           Float         @default(0) @map("cancellation_fee")
-  cancellationFeeReason     String?       @map("cancellation_fee_reason")
-  createdAt                 DateTime      @default(now()) @map("created_at")
-  updatedAt                 DateTime      @updatedAt @map("updated_at")
+  id                          Int           @id @default(autoincrement())
+  senderId                    Int           @map("sender_id")
+  receiverId                  Int           @map("receiver_id")
+  sender                      User          @relation("SentRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver                    User          @relation("ReceivedRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+  categoryId                  String        @map("category_id")
+  categoryLabel               String        @map("category_label")
+  meetLocation                String        @map("meet_location")
+  meetLocationLatitude        Float?        @map("meet_location_latitude")
+  meetLocationLongitude       Float?        @map("meet_location_longitude")
+  fromDateTime                DateTime      @map("from_date_time")
+  toDateTime                  DateTime?     @map("to_date_time")
+  timezoneOffsetMinutes       Int           @default(0) @map("timezone_offset_minutes")
+  instantBooking              Boolean       @default(false) @map("instant_booking")
+  quickPickGroupId            String?       @map("quick_pick_group_id")
+  responseDeadlineAt          DateTime?     @map("response_deadline_at")
+  message                     String?       @default("")
+  bookingFor                  String        @default("self") @map("booking_for")
+  beneficiaryName             String?       @map("beneficiary_name")
+  beneficiaryPhone            String?       @map("beneficiary_phone")
+  beneficiaryRelation         String?       @map("beneficiary_relation")
+  beneficiaryNote             String?       @map("beneficiary_note")
+  readyToPayTravelCharges     Boolean       @default(false) @map("ready_to_pay_travel_charges")
+  readyToPayTip               Boolean       @default(false) @map("ready_to_pay_tip")
+  extraSupportAmount          Float?        @map("extra_support_amount")
+  needsMateVehicle            Boolean       @default(false) @map("needs_mate_vehicle")
+  offersRequesterVehicle      Boolean       @default(false) @map("offers_requester_vehicle")
+  neededMateVehicleTypes      String[]      @default([]) @map("needed_mate_vehicle_types")
+  offeredRequesterVehicleType String?       @map("offered_requester_vehicle_type")
+  supporterTravelMode         String?       @map("supporter_travel_mode")
+  quotedHourlyRate            Float?        @map("quoted_hourly_rate")
+  scheduledReminderSentAt     DateTime?     @map("scheduled_reminder_sent_at")
+  status                      RequestStatus @default(PENDING)
+  messages                    Message[]     @relation("RequestMessages")
+  reports                     Report[]
+  session                     Session?
+  otp                         String?       @map("otp")
+  senderCurrentLatitude       Float?        @map("sender_current_latitude")
+  senderCurrentLongitude      Float?        @map("sender_current_longitude")
+  senderLocationUpdatedAt     DateTime?     @map("sender_location_updated_at")
+  receiverCurrentLatitude     Float?        @map("receiver_current_latitude")
+  receiverCurrentLongitude    Float?        @map("receiver_current_longitude")
+  receiverLocationUpdatedAt   DateTime?     @map("receiver_location_updated_at")
+  cancelledAt                 DateTime?     @map("cancelled_at")
+  cancelledById               Int?          @map("cancelled_by_id")
+  cancellationFee             Float         @default(0) @map("cancellation_fee")
+  cancellationFeeReason       String?       @map("cancellation_fee_reason")
+  createdAt                   DateTime      @default(now()) @map("created_at")
+  updatedAt                   DateTime      @updatedAt @map("updated_at")
 
-  @@map("requests")
   @@index([quickPickGroupId])
+  @@map("requests")
 }
 
 model Message {
@@ -265,6 +281,7 @@ model Session {
   endedAt             DateTime?     @map("ended_at")
   totalElapsedSeconds Int           @default(0) @map("total_elapsed_seconds")
   lastTimerStart      DateTime?     @map("last_timer_start")
+  pauseAutoEndAt      DateTime?     @map("pause_auto_end_at")
   lastActionBy        Int?          @map("last_action_by")
   endReason           String?       @map("end_reason")
   senderRating        Int?          @map("sender_rating")
@@ -280,6 +297,7 @@ model Session {
 
   request Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
+  @@index([pauseAutoEndAt])
   @@map("sessions")
 }
 
@@ -291,6 +309,7 @@ model Notification {
   message       String   @map("message")
   actorName     String?  @map("actor_name")
   actorTenureId String?  @map("actor_tenure_id")
+  dedupeKey     String?  @unique @map("dedupe_key")
   read          Boolean  @default(false) @map("read")
   createdAt     DateTime @default(now()) @map("created_at")
 
@@ -388,12 +407,12 @@ model Report {
 }
 
 model Category {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique
-  description String
+  id           Int      @id @default(autoincrement())
+  name         String   @unique
+  description  String
   instructions String?
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("categories")
 }

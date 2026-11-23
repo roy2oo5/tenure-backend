@@ -22,12 +22,16 @@ vi.mock('@/config/database', () => ({
     request: {
       findMany: vi.fn().mockResolvedValue([]),
     },
+    authSession: {
+      findFirst: vi.fn().mockResolvedValue({ id: 'active-session' }),
+    },
   },
 }));
 
 describe('DiscoverService', () => {
   beforeEach(() => {
     (prisma.request.findMany as any).mockResolvedValue([]);
+    (prisma.authSession.findFirst as any).mockResolvedValue({ id: 'active-session' });
   });
   afterEach(() => {
     vi.clearAllMocks();
@@ -100,6 +104,93 @@ describe('DiscoverService', () => {
       instantAvailable: false,
     });
     expect(await DiscoverService.getMatePublicProfile(2, 9)).toBeNull();
+  });
+
+  it('only lists users with an active login session', async () => {
+    (prisma.profile.findMany as any).mockResolvedValue([]);
+
+    await DiscoverService.searchMates(1, {});
+    await DiscoverService.getInstantMates(1, {});
+    (prisma.savedMate.findMany as any).mockResolvedValue([{ mateUserId: 2 }]);
+    await DiscoverService.listSavedMates(1, {});
+
+    for (const call of (prisma.profile.findMany as any).mock.calls) {
+      expect(call[0].where.user).toEqual({
+        isActive: true,
+        authSessions: {
+          some: {
+            revokedAt: null,
+            expiresAt: { gt: expect.any(Date) },
+          },
+        },
+      });
+    }
+  });
+
+  it('does not open a logged-out user profile', async () => {
+    (prisma.profile.findUnique as any).mockResolvedValue({
+      userId: 9,
+      fullName: 'Logged Out User',
+      profileVisibility: true,
+      profilePhoto: 'https://example.com/profile.jpg',
+      categories: ['Shopping Support'],
+      isMinor: false,
+      user: { isActive: true },
+    });
+    (prisma.authSession.findFirst as any).mockResolvedValue(null);
+
+    await expect(DiscoverService.getMatePublicProfile(1, 9)).resolves.toBeNull();
+  });
+
+  it('hides location data and gender rating breakdown independently', async () => {
+    const profile = {
+      userId: 12,
+      fullName: 'Private Details',
+      profileVisibility: true,
+      showDistanceAndArea: false,
+      showGenderWiseRatings: false,
+      profilePhoto: 'https://example.com/profile.jpg',
+      location: 'Indiranagar',
+      district: 'Bangalore',
+      state: 'Karnataka',
+      latitude: 12.9716,
+      longitude: 77.5946,
+      gender: 'Female',
+      dob: new Date('1995-01-01'),
+      categories: ['Travel Support'],
+      hourlyRate: 100,
+      categoryRates: {},
+      languages: ['English'],
+      gallery: [],
+      instantAvailable: false,
+      instantCategories: [],
+      user: {
+        isActive: true,
+        tenureId: 'PRIV12',
+        email: 'private@example.com',
+        phone: '9999999999',
+      },
+    };
+    (prisma.profile.findMany as any).mockResolvedValue([profile]);
+
+    const [result] = await DiscoverService.searchMates(2, {
+      latitude: 12.97,
+      longitude: 77.59,
+    });
+
+    expect(result.showDistanceAndArea).toBe(false);
+    expect(result.location).toBeNull();
+    expect(result.district).toBe('');
+    expect(result.distanceKm).toBeNull();
+    expect(result.latitude).toBeNull();
+    expect(result.longitude).toBeNull();
+    expect(result.showGenderWiseRatings).toBe(false);
+    expect(result.ratingByGender).toEqual({
+      all: null,
+      male: null,
+      female: null,
+      other: null,
+    });
   });
 
   it('excludes the current user and applies text search', async () => {
@@ -398,7 +489,7 @@ describe('DiscoverService', () => {
     expect(results[0].instantAvailable).toBe(true);
   });
 
-  it('returns distance from the searching user when coordinates are provided', async () => {
+  it('returns only supporters within the requested meet-location radius', async () => {
     const profiles = [
       {
         userId: 6,
@@ -436,15 +527,81 @@ describe('DiscoverService', () => {
       },
     ];
 
+    profiles.push({
+      ...profiles[0],
+      userId: 7,
+      fullName: 'Far User',
+      latitude: 14.0716,
+      user: {
+        tenureId: 'FR123',
+        email: 'far@example.com',
+        phone: '9999999995',
+      },
+    });
+
     (prisma.profile.findMany as any).mockResolvedValue(profiles);
 
     const results = await DiscoverService.searchMates(1, {
       latitude: 12.9716,
       longitude: 77.5946,
+      radiusKm: 100,
     });
 
     expect(results).toHaveLength(1);
     expect(results[0].distanceKm).toBe(0);
+  });
+
+  it('keeps location-off supporters visible without returning a stale distance', async () => {
+    const profile = {
+      userId: 8,
+      fullName: 'Location Off User',
+      profilePhoto: 'https://example.com/location-off.jpg',
+      location: 'Bangalore',
+      district: 'Bangalore',
+      state: 'Karnataka',
+      latitude: null,
+      longitude: null,
+      gender: 'Woman',
+      dob: new Date('1997-01-01'),
+      categories: ['Shopping support'],
+      hourlyRate: 100,
+      categoryRates: {},
+      languages: ['English'],
+      about: null,
+      availableDays: [],
+      availableTimeRange: null,
+      bestTime: null,
+      aadhaarVerified: true,
+      gallery: [],
+      instagram: null,
+      facebook: null,
+      youtube: null,
+      website: null,
+      instantAvailable: false,
+      instantAvailableUntil: null,
+      instantCategories: [],
+      instantNote: null,
+      user: {
+        tenureId: 'OF123',
+        email: 'off@example.com',
+        phone: '9999999996',
+      },
+    };
+    (prisma.profile.findMany as any).mockResolvedValue([profile]);
+
+    const results = await DiscoverService.searchMates(1, {
+      latitude: 12.9716,
+      longitude: 77.5946,
+      radiusKm: 100,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      locationAvailable: false,
+      distanceKm: null,
+      latitude: null,
+      longitude: null,
+    });
   });
 
   it('keeps live mates discoverable and marks them busy today', async () => {

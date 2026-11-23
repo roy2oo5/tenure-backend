@@ -66,9 +66,7 @@ export class UploadService {
       const path = `/api/upload/media/${encodeURIComponent(key)}`;
       const version = item.ETag?.replaceAll('"', '') ?? item.LastModified?.getTime().toString();
       const versionedPath = version ? `${path}?v=${encodeURIComponent(version)}` : path;
-      return reqHost && reqProtocol
-        ? `${reqProtocol}://${reqHost}${versionedPath}`
-        : versionedPath;
+      return reqHost && reqProtocol ? `${reqProtocol}://${reqHost}${versionedPath}` : versionedPath;
     });
   }
 
@@ -168,6 +166,37 @@ export class UploadService {
     }
   }
 
+  /** Store sensitive user media without a public URL or public-read ACL. */
+  public static async uploadPrivateFile(
+    file: Express.Multer.File,
+    folder: string,
+  ): Promise<string> {
+    if (!file.buffer?.length) {
+      throw new AppError('The uploaded file is empty', 400);
+    }
+
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    const fileExtension = path.extname(file.originalname) || '.jpg';
+    const key = UploadService.normalizeUploadedKey(`${folder}/${uniqueSuffix}${fileExtension}`);
+
+    if (s3Client && process.env.AWS_S3_BUCKET) {
+      await s3Client.send(
+        new PutObjectCommand({
+          Bucket: process.env.AWS_S3_BUCKET,
+          Key: key,
+          Body: file.buffer,
+          ContentType: file.mimetype,
+        }),
+      );
+      return key;
+    }
+
+    const privateDir = path.join(__dirname, '../../private/uploads');
+    fs.mkdirSync(privateDir, { recursive: true });
+    fs.writeFileSync(path.join(privateDir, path.basename(key)), file.buffer);
+    return key;
+  }
+
   public static async getFile(rawKey: string): Promise<{ stream: Readable; contentType: string }> {
     const key = UploadService.normalizeUploadedKey(rawKey);
 
@@ -198,6 +227,34 @@ export class UploadService {
     };
   }
 
+  public static async getPrivateFile(
+    rawKey: string,
+  ): Promise<{ stream: Readable; contentType: string }> {
+    const key = UploadService.normalizeUploadedKey(rawKey);
+
+    if (s3Client && process.env.AWS_S3_BUCKET) {
+      const response = await s3Client.send(
+        new GetObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key }),
+      );
+      if (!response.Body || !(response.Body instanceof Readable)) {
+        throw new AppError('Uploaded file not found', 404);
+      }
+      return {
+        stream: response.Body,
+        contentType: response.ContentType ?? UploadService.contentTypeForKey(key),
+      };
+    }
+
+    const localFilePath = path.join(__dirname, '../../private/uploads', path.basename(key));
+    if (!fs.existsSync(localFilePath)) {
+      throw new AppError('Uploaded file not found', 404);
+    }
+    return {
+      stream: fs.createReadStream(localFilePath),
+      contentType: UploadService.contentTypeForKey(key),
+    };
+  }
+
   public static async deleteUploadedFile(mediaUrl: string): Promise<void> {
     const parsed = new URL(mediaUrl, 'http://localhost');
     const mediaPrefix = '/api/upload/media/';
@@ -206,9 +263,7 @@ export class UploadService {
       if (!s3Client || !process.env.AWS_S3_BUCKET) {
         throw new AppError('Voice message storage is unavailable', 503);
       }
-      await s3Client.send(
-        new DeleteObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key }),
-      );
+      await s3Client.send(new DeleteObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key }));
       return;
     }
 

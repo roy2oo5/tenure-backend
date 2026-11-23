@@ -3,6 +3,7 @@ import { RequestController } from '../controllers/request.controller';
 import { SessionController } from '../controllers/session.controller';
 import { validate } from '../middlewares/validation.middleware';
 import { protect } from '../middlewares/auth.middleware';
+import { PaymentQrController } from '../controllers/payment-qr.controller';
 import {
   createQuickPickSchema,
   createRequestSchema,
@@ -20,6 +21,7 @@ router.get('/quick-pick/:groupId', RequestController.quickPickStatus);
 router.post('/quick-pick/:groupId/cancel', RequestController.cancelQuickPick);
 router.get('/', RequestController.list);
 router.get('/:id/route-metrics', RequestController.routeMetrics);
+router.get('/:id/payment-qr', PaymentQrController.requestImage);
 router.patch('/:id/status', validate(updateRequestStatusSchema), RequestController.updateStatus);
 router.get('/:id/messages', RequestController.listMessages);
 router.delete('/:id/messages/:messageId', RequestController.deleteMessage);

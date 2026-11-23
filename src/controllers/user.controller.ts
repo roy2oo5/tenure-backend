@@ -23,8 +23,12 @@ export class UserController {
 
   public static async register(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { email, password, name, role, phone, deviceId } = req.body;
-      const result = await UserService.register({ email, password, name, role, phone }, deviceId);
+      const { email, password, name, role, phone, dob, deviceId } = req.body;
+      const result = await UserService.register(
+        { email, password, name, role, phone },
+        deviceId,
+        dob,
+      );
       res.status(201).json({
         status: 'success',
         data: result,
@@ -164,7 +168,7 @@ export class UserController {
       if (!req.user) {
         return next(new AppError('You are not authenticated.', 401));
       }
-      await UserService.deleteUser(req.user.id);
+      await UserService.deleteOwnAccount(req.user.id);
       res.status(204).json({
         status: 'success',
         data: null,

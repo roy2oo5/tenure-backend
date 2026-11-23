@@ -36,10 +36,55 @@ describe('extra amount payment preference', () => {
     expect(createQuickPickSchema.safeParse({ body: quickPickBody }).success).toBe(true);
   });
 
-  it('still rejects an invalid amount when one is entered', () => {
+  it.each([-1, 0, 4.99])('rejects an extra amount below ₹5 (%s)', (extraSupportAmount) => {
     expect(
       createQuickPickSchema.safeParse({
-        body: { ...quickPickBody, extraSupportAmount: -1 },
+        body: { ...quickPickBody, extraSupportAmount },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts the ₹5 minimum extra amount', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, extraSupportAmount: 5 },
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('flexible support duration', () => {
+  it('accepts Depends for a standard request', () => {
+    expect(
+      createRequestSchema.safeParse({ body: { ...requestBody, toDateTime: null } }).success,
+    ).toBe(true);
+  });
+
+  it('accepts Depends for a Quick Pick request', () => {
+    expect(
+      createQuickPickSchema.safeParse({ body: { ...quickPickBody, durationMinutes: null } })
+        .success,
+    ).toBe(true);
+  });
+});
+
+describe('minimum hourly support amount', () => {
+  it.each([-1, 0, 4.99])('rejects a Quick Pick hourly amount below ₹5 (%s)', (hourlyRate) => {
+    expect(
+      createQuickPickSchema.safeParse({ body: { ...quickPickBody, hourlyRate } }).success,
+    ).toBe(false);
+  });
+
+  it('accepts the ₹5 minimum hourly amount', () => {
+    expect(
+      createQuickPickSchema.safeParse({ body: { ...quickPickBody, hourlyRate: 5 } }).success,
+    ).toBe(true);
+  });
+
+  it.each([0, 4.99])('rejects a supporter quote below ₹5 (%s)', (hourlyRate) => {
+    expect(
+      updateRequestStatusSchema.safeParse({
+        body: { status: 'confirmed', hourlyRate },
       }).success,
     ).toBe(false);
   });
@@ -65,15 +110,60 @@ describe('Quick Pick radius', () => {
 });
 
 describe('Quick Pick response time', () => {
-  it.each([1, 2, 3, 4, 5, 8, 10, 12, 15, 20])('accepts %i minute(s)', (responseTime) => {
-    expect(
-      createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
-    ).toBe(true);
-  });
+  it.each([1, 2, 3, 4, 5, 8, 10, 12, 15, 20, 30, 60, 120, 180])(
+    'accepts %i minute(s)',
+    (responseTime) => {
+      expect(
+        createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
+      ).toBe(true);
+    },
+  );
 
   it.each([0, 6, 21, 1.5])('rejects %s minute(s)', (responseTime) => {
     expect(
       createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
+    ).toBe(false);
+  });
+});
+
+describe('scheduled Quick Pick', () => {
+  it('accepts an optional ISO scheduled start', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, scheduledStartAt: '2027-06-21T10:00:00.000Z' },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a malformed scheduled start', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, scheduledStartAt: 'tomorrow morning' },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('Quick Pick demographic filters', () => {
+  it('accepts gender, an age range, and multiple languages', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: {
+          ...quickPickBody,
+          gender: 'female',
+          minimumAge: 25,
+          maximumAge: 40,
+          languages: ['English', 'Hindi'],
+        },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a reversed age range', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, minimumAge: 50, maximumAge: 30 },
+      }).success,
     ).toBe(false);
   });
 });

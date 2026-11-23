@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+const MIN_SUPPORT_AMOUNT = 5;
+const supportAmount = z
+  .number()
+  .min(MIN_SUPPORT_AMOUNT, `Support amount must be at least ${MIN_SUPPORT_AMOUNT}`)
+  .max(100000);
+
 const nullableNumber = (schema: z.ZodNumber) =>
   z.preprocess((arg) => {
     if (arg === null || arg === undefined || arg === '') {
@@ -67,7 +73,7 @@ export const createRequestSchema = z.object({
         .nullable(),
       readyToPayTravelCharges: z.boolean().optional().default(false),
       readyToPayTip: z.boolean().optional().default(false),
-      extraSupportAmount: z.number().positive().max(100000).optional().nullable(),
+      extraSupportAmount: supportAmount.optional().nullable(),
       needsMateVehicle: z.boolean().optional().default(false),
       offersRequesterVehicle: z.boolean().optional().default(false),
       neededMateVehicleTypes: z
@@ -85,13 +91,8 @@ export const createRequestSchema = z.object({
           message: 'End date/time must be after start date/time',
         });
       }
-      if (!body.toDateTime) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['toDateTime'],
-          message: 'Support duration is required',
-        });
-      } else {
+      // A null end time represents the user-facing "Depends" duration.
+      if (body.toDateTime) {
         const durationMinutes = (body.toDateTime.getTime() - body.fromDateTime.getTime()) / 60000;
         const isValidDuration = body.instantBooking
           ? durationMinutes >= 30 && durationMinutes <= 12 * 60 && durationMinutes % 30 === 0
@@ -130,44 +131,64 @@ export const createRequestSchema = z.object({
 });
 
 export const createQuickPickSchema = z.object({
-  body: z.object({
-    bookingFor: z.enum(['self', 'someone_else']).default('self'),
-    beneficiaryName: z.string().trim().optional().nullable(),
-    beneficiaryPhone: z.string().trim().max(30).optional().nullable(),
-    beneficiaryRelation: z.string().trim().max(100).optional().nullable(),
-    beneficiaryNote: z.string().trim().max(240).optional().nullable(),
-    message: z.string().trim().max(240).optional().nullable(),
-    readyToPayTravelCharges: z.boolean().optional().default(false),
-    readyToPayTip: z.boolean().optional().default(false),
-    extraSupportAmount: z.number().positive().max(100000).optional().nullable(),
-    neededMateVehicleTypes: z
-      .array(z.enum(['two_wheeler', 'four_wheeler']))
-      .max(2)
-      .optional()
-      .default([]),
-    offeredRequesterVehicleType: z.enum(['two_wheeler', 'four_wheeler']).optional().nullable(),
-    category: z.string().trim().min(1).max(100),
-    meetLocation: z.string().trim().min(1).max(300),
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
-    hourlyRate: z.number().positive().max(100000),
-    durationMinutes: z
-      .number()
-      .int()
-      .min(30)
-      .max(720)
-      .refine((value) => value % 30 === 0),
-    responseTime: z
-      .number()
-      .int()
-      .refine((value) => [1, 2, 3, 4, 5, 8, 10, 12, 15, 20].includes(value)),
-    radiusKm: z
-      .number()
-      .int()
-      .refine((value) => value >= 10 && value <= 100 && value % 10 === 0)
-      .default(50),
-    timezoneOffsetMinutes: z.number().int().min(-840).max(840),
-  }),
+  body: z
+    .object({
+      bookingFor: z.enum(['self', 'someone_else']).default('self'),
+      beneficiaryName: z.string().trim().optional().nullable(),
+      beneficiaryPhone: z.string().trim().max(30).optional().nullable(),
+      beneficiaryRelation: z.string().trim().max(100).optional().nullable(),
+      beneficiaryNote: z.string().trim().max(240).optional().nullable(),
+      message: z.string().trim().max(240).optional().nullable(),
+      readyToPayTravelCharges: z.boolean().optional().default(false),
+      readyToPayTip: z.boolean().optional().default(false),
+      extraSupportAmount: supportAmount.optional().nullable(),
+      neededMateVehicleTypes: z
+        .array(z.enum(['two_wheeler', 'four_wheeler']))
+        .max(2)
+        .optional()
+        .default([]),
+      offeredRequesterVehicleType: z.enum(['two_wheeler', 'four_wheeler']).optional().nullable(),
+      category: z.string().trim().min(1).max(100),
+      meetLocation: z.string().trim().min(1).max(300),
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      hourlyRate: supportAmount,
+      durationMinutes: z
+        .number()
+        .int()
+        .min(30)
+        .max(720)
+        .refine((value) => value % 30 === 0)
+        .nullable(),
+      responseTime: z
+        .number()
+        .int()
+        .refine((value) => [1, 2, 3, 4, 5, 8, 10, 12, 15, 20, 30, 60, 120, 180].includes(value)),
+      scheduledStartAt: z.string().datetime().optional().nullable(),
+      radiusKm: z
+        .number()
+        .int()
+        .refine((value) => value >= 10 && value <= 100 && value % 10 === 0)
+        .default(50),
+      gender: z.enum(['male', 'female', 'other']).optional(),
+      minimumAge: z.number().int().min(18).max(120).optional(),
+      maximumAge: z.number().int().min(18).max(120).optional(),
+      languages: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
+      timezoneOffsetMinutes: z.number().int().min(-840).max(840),
+    })
+    .superRefine((body, ctx) => {
+      if (
+        body.minimumAge !== undefined &&
+        body.maximumAge !== undefined &&
+        body.minimumAge > body.maximumAge
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['maximumAge'],
+          message: 'Maximum age must be greater than or equal to minimum age',
+        });
+      }
+    }),
 });
 
 export const updateRequestStatusSchema = z.object({
@@ -180,7 +201,7 @@ export const updateRequestStatusSchema = z.object({
       .trim()
       .max(240, 'Cancellation reason must be 240 characters or less')
       .optional(),
-    hourlyRate: z.number().positive().max(100000).optional(),
+    hourlyRate: supportAmount.optional(),
     supporterTravelMode: z.enum(['car', 'bike', 'walking', 'public_transport']).optional(),
   }),
 });

@@ -29,6 +29,7 @@ export class DiscoverController {
           : req.query.currentLongitude != null
             ? Number(req.query.currentLongitude)
             : undefined,
+      radiusKm: req.query.radiusKm != null ? Number(req.query.radiusKm) : undefined,
       gender: req.query.gender as 'all' | 'male' | 'female' | undefined,
       ageRange: req.query.ageRange as 'all' | 'under30' | '30to45' | 'over45' | undefined,
       hourlyRateRange: req.query.hourlyRateRange as

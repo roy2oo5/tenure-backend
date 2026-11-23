@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { UserController } from '../controllers/user.controller';
 import { ProfileController } from '../controllers/profile.controller';
+import { RouteOptionsController } from '../controllers/route-options.controller';
 import { DiscoverController } from '../controllers/discover.controller';
 import { BlockController } from '../controllers/block.controller';
 import { MuteController } from '../controllers/mute.controller';
@@ -15,7 +16,8 @@ import {
 } from '../validations/user.validation';
 import {
   createProfileSchema,
-  storeAadhaarImageDetailsSchema,
+  updateProfilePrivacySchema,
+  routeOptionsSchema,
 } from '../validations/profile.validation';
 import {
   discoverSearchSchema,
@@ -23,9 +25,12 @@ import {
   savedMateParamsSchema,
 } from '../validations/discover.validation';
 import { Role } from '@prisma/client';
+import { PaymentQrController } from '../controllers/payment-qr.controller';
 import {
   aadhaarCredentialUploadMiddleware,
   aadhaarQrImageUploadMiddleware,
+  digiLockerImageUploadMiddleware,
+  paymentQrUploadMiddleware,
 } from '../middlewares/upload.middleware';
 
 const router = Router();
@@ -147,6 +152,7 @@ const router = Router();
  *             required:
  *               - email
  *               - password
+ *               - dob
  *             properties:
  *               email:
  *                 type: string
@@ -159,6 +165,10 @@ const router = Router();
  *               name:
  *                 type: string
  *                 example: "Jane Doe"
+ *               dob:
+ *                 type: string
+ *                 format: date
+ *                 example: "1995-12-15"
  *               role:
  *                 type: string
  *                 enum: [USER, ADMIN]
@@ -461,25 +471,25 @@ router.get('/muted', protect, MuteController.list);
  */
 router.post('/profile', protect, validate(createProfileSchema), ProfileController.upsertMyProfile);
 router.get('/profile', protect, ProfileController.getMyProfile);
+router.patch(
+  '/profile/privacy',
+  protect,
+  validate(updateProfilePrivacySchema),
+  ProfileController.updatePrivacySettings,
+);
 router.patch('/profile/location', protect, ProfileController.updateLocation);
 router.patch('/profile/ready-now', protect, ProfileController.updateReadyNow);
+router.post(
+  '/route-options',
+  protect,
+  validate(routeOptionsSchema),
+  RouteOptionsController.calculate,
+);
 router.get('/saved-addresses', protect, ProfileController.getSavedAddresses);
 router.post('/saved-addresses', protect, ProfileController.saveAddress);
-router.patch(
-  '/saved-addresses/selection/clear',
-  protect,
-  ProfileController.clearSelectedAddress,
-);
-router.patch(
-  '/saved-addresses/:addressId/select',
-  protect,
-  ProfileController.selectSavedAddress,
-);
-router.delete(
-  '/saved-addresses/:addressId',
-  protect,
-  ProfileController.deleteSavedAddress,
-);
+router.patch('/saved-addresses/selection/clear', protect, ProfileController.clearSelectedAddress);
+router.patch('/saved-addresses/:addressId/select', protect, ProfileController.selectSavedAddress);
+router.delete('/saved-addresses/:addressId', protect, ProfileController.deleteSavedAddress);
 router.post(
   '/profile/aadhaar-qr-verification',
   protect,
@@ -489,7 +499,7 @@ router.post(
 router.post(
   '/profile/aadhaar-image-details',
   protect,
-  validate(storeAadhaarImageDetailsSchema),
+  digiLockerImageUploadMiddleware.single('document'),
   ProfileController.storeAadhaarImageDetails,
 );
 router.post(
@@ -501,11 +511,15 @@ router.post(
   ]),
   ProfileController.verifySharedAadhaarCredential,
 );
-router.patch(
-  '/profile/aadhaar-name',
+router.patch('/profile/aadhaar-name', protect, ProfileController.useVerifiedAadhaarName);
+router.get('/profile/payment-qrs', protect, PaymentQrController.list);
+router.post(
+  '/profile/payment-qrs',
   protect,
-  ProfileController.useVerifiedAadhaarName,
+  paymentQrUploadMiddleware.single('qrImage'),
+  PaymentQrController.upload,
 );
+router.get('/profile/payment-qrs/:qrId/image', protect, PaymentQrController.ownImage);
 
 router.get('/discover', protect, validate(discoverSearchSchema), DiscoverController.search);
 router.get(

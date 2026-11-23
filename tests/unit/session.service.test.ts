@@ -27,10 +27,14 @@ vi.mock('@/config/database', () => ({
     },
     profile: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
     notification: {
       create: vi.fn(),
+    },
+    paymentQr: {
+      findFirst: vi.fn(),
     },
   },
 }));
@@ -60,6 +64,7 @@ describe('SessionService', () => {
     (prisma.message.findMany as any).mockResolvedValue([]);
     (prisma.message.deleteMany as any).mockResolvedValue({ count: 0 });
     (prisma.user.findMany as any).mockResolvedValue([]);
+    (prisma.paymentQr.findFirst as any).mockResolvedValue(null);
   });
 
   const mockRequest = {
@@ -322,6 +327,81 @@ describe('SessionService', () => {
     });
   });
 
+  describe('8-hour paused-session auto-end', () => {
+    const pauseAutoEndAt = new Date('2027-06-20T16:00:00.000Z');
+    const overduePausedSession = {
+      id: 201,
+      requestId: 101,
+      senderId: 1,
+      receiverId: 2,
+      status: SessionStatus.PAUSED,
+      startedAt: new Date('2027-06-20T00:00:00.000Z'),
+      endedAt: null,
+      lastTimerStart: null,
+      pauseAutoEndAt,
+      totalElapsedSeconds: 3600,
+      lastActionBy: null,
+      endReason: null,
+    };
+
+    it('ends an overdue paused session and notifies both participants', async () => {
+      (prisma.session.findMany as any).mockResolvedValue([overduePausedSession]);
+      (prisma.session.updateMany as any).mockResolvedValue({ count: 1 });
+      (prisma.request.findUnique as any).mockResolvedValue(mockRequest);
+      (prisma.user.findUnique as any).mockImplementation(({ where }: any) =>
+        Promise.resolve(where.id === 1 ? mockSenderUser : mockReceiverUser),
+      );
+      (prisma.notification.create as any).mockImplementation(({ data }: any) =>
+        Promise.resolve({ id: data.userId + 1000, ...data }),
+      );
+
+      const now = new Date('2027-06-20T16:00:01.000Z');
+      const count = await SessionService.autoEndOverduePausedSessions(now);
+
+      expect(count).toBe(1);
+      expect(prisma.session.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 201,
+          status: {
+            in: [SessionStatus.PAUSED, SessionStatus.RESUME_REQUESTED, SessionStatus.END_REQUESTED],
+          },
+          pauseAutoEndAt: { lte: now },
+        },
+        data: expect.objectContaining({
+          status: SessionStatus.ENDED,
+          endedAt: now,
+          pauseAutoEndAt: null,
+          lastActionBy: null,
+        }),
+      });
+      expect(prisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: 1, kind: 'session_auto_ended' }),
+        }),
+      );
+      expect(prisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: 2, kind: 'session_auto_ended' }),
+        }),
+      );
+      // Two session updates plus two chat-clear events are sent.
+      expect(sendToUser).toHaveBeenCalledTimes(4);
+    });
+
+    it('does not end a session that resumed before the stale timeout ran', async () => {
+      (prisma.session.findMany as any).mockResolvedValue([overduePausedSession]);
+      (prisma.session.updateMany as any).mockResolvedValue({ count: 0 });
+
+      const count = await SessionService.autoEndOverduePausedSessions(
+        new Date('2027-06-20T16:00:01.000Z'),
+      );
+
+      expect(count).toBe(0);
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+      expect(sendToUser).not.toHaveBeenCalled();
+    });
+  });
+
   describe('pause transitions', () => {
     const startedAt = new Date(Date.now() - 5000);
     const lastTimerStart = new Date(Date.now() - 5000);
@@ -368,6 +448,8 @@ describe('SessionService', () => {
     });
 
     it('pauseConfirm should succeed when confirmed by the partner, accumulating elapsed time', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T08:00:00.000Z'));
       const pausedRequestedSession = {
         ...activeSession,
         status: SessionStatus.PAUSE_REQUESTED,
@@ -389,6 +471,13 @@ describe('SessionService', () => {
       expect(result.status).toBe('paused');
       expect(result.lastActionBy).toBeNull();
       expect(result.elapsedSec).toBeGreaterThanOrEqual(5);
+      expect(prisma.session.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            pauseAutoEndAt: new Date('2027-06-20T16:00:00.000Z'),
+          }),
+        }),
+      );
     });
   });
 
@@ -404,6 +493,7 @@ describe('SessionService', () => {
       lastTimerStart: null,
       totalElapsedSeconds: 120,
       lastActionBy: null,
+      pauseAutoEndAt: new Date(Date.now() + 8 * 60 * 60 * 1000),
     };
 
     it('resumeRequest should transition status to RESUME_REQUESTED and set lastActionBy', async () => {
@@ -455,6 +545,11 @@ describe('SessionService', () => {
       const result = await SessionService.resumeConfirm(2, 101);
       expect(result.status).toBe('running');
       expect(result.lastActionBy).toBeNull();
+      expect(prisma.session.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ pauseAutoEndAt: null }),
+        }),
+      );
     });
   });
 
@@ -523,6 +618,65 @@ describe('SessionService', () => {
       const result = await SessionService.endSession(2, 101);
 
       expect(result.billingAmount).toBe(105);
+    });
+  });
+
+  describe('completeMockPayment', () => {
+    it('allows a selected UPI app payment without a supporter UPI ID', async () => {
+      const endedSession = {
+        id: 201,
+        requestId: 101,
+        senderId: 1,
+        receiverId: 2,
+        status: SessionStatus.ENDED,
+        startedAt: new Date('2027-06-20T10:00:00.000Z'),
+        endedAt: new Date('2027-06-20T11:00:00.000Z'),
+        pauseAutoEndAt: null,
+        totalElapsedSeconds: 3600,
+        lastTimerStart: null,
+        lastActionBy: null,
+        endReason: null,
+        senderRating: null,
+        receiverRating: null,
+        senderReview: null,
+        receiverReview: null,
+        senderRatedAt: null,
+        receiverRatedAt: null,
+        paymentCompletedAt: null,
+        paymentUpiId: null,
+        paymentMode: null,
+      };
+      (prisma.session.findUnique as any).mockResolvedValue(endedSession);
+      (prisma.profile.findUnique as any).mockResolvedValue({
+        defaultUpiId: null,
+        upiIds: [],
+      });
+      (prisma.session.update as any).mockImplementation(({ data }: any) => ({
+        ...endedSession,
+        ...data,
+      }));
+      (prisma.user.findUnique as any).mockImplementation(({ where }: any) =>
+        Promise.resolve(where.id === 2 ? mockReceiverUser : mockSenderUser),
+      );
+      (prisma.request.findUnique as any).mockResolvedValue({
+        ...mockRequest,
+        categoryLabel: 'Companionship',
+        quotedHourlyRate: 50,
+      });
+      (prisma.profile.findFirst as any).mockResolvedValue(null);
+
+      const result = await SessionService.completeMockPayment(1, 101, 'upi');
+
+      expect(prisma.session.update).toHaveBeenCalledWith({
+        where: { requestId: 101 },
+        data: expect.objectContaining({
+          paymentCompletedBy: 1,
+          paymentMode: 'upi',
+          paymentUpiId: null,
+        }),
+      });
+      expect(result.postMeet.paymentCompleted).toBe(true);
+      expect(result.postMeet.paymentUpiId).toBeNull();
     });
   });
 });

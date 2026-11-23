@@ -3,6 +3,11 @@ import { NotificationService } from '@/services/notification.service';
 import { prisma } from '@/config/database';
 import { AppError } from '@/utils/app-error';
 import { sendGlobalToUser } from '@/services/websocket.service';
+import { sendPushNotification } from '@/config/firebase';
+
+vi.mock('@/config/firebase', () => ({
+  sendPushNotification: vi.fn(),
+}));
 
 vi.mock('@/services/websocket.service', () => ({
   sendGlobalToUser: vi.fn(),
@@ -16,6 +21,7 @@ vi.mock('@/config/database', () => ({
       findUnique: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
+      count: vi.fn(),
     },
     user: {
       findUnique: vi.fn(),
@@ -87,6 +93,53 @@ describe('NotificationService', () => {
           actorTenureId: 'TM12345',
         },
       });
+    });
+
+    it('stores an idempotency key for scheduled festival wishes', async () => {
+      const mockNotif = { id: 1003, userId: 123, kind: 'festival_wish' };
+      (prisma.notification.create as any).mockResolvedValue(mockNotif);
+      (prisma.user.findUnique as any).mockResolvedValue({ fcmToken: null });
+
+      await NotificationService.createNotificationOnce(
+        123,
+        'festival_wish',
+        'Happy Diwali!',
+        'festival_wish:2027-10-29:user:123',
+      );
+
+      expect(prisma.notification.create).toHaveBeenCalledWith({
+        data: {
+          userId: 123,
+          kind: 'festival_wish',
+          message: 'Happy Diwali!',
+          dedupeKey: 'festival_wish:2027-10-29:user:123',
+        },
+      });
+    });
+
+    it('uses the Support Reminder title for scheduled support reminders', async () => {
+      (prisma.notification.create as any).mockResolvedValue({ id: 1004 });
+      (prisma.notification.count as any).mockResolvedValue(2);
+      (prisma.user.findUnique as any).mockResolvedValue({ fcmToken: 'device-token' });
+      (sendPushNotification as any).mockResolvedValue(undefined);
+
+      await NotificationService.createNotification(
+        123,
+        'session_scheduled_reminder',
+        'You have support today with Rohan Shah.',
+      );
+
+      expect(sendPushNotification).toHaveBeenCalledWith(
+        'device-token',
+        'Support Reminder',
+        'You have support today with Rohan Shah.',
+        {
+          kind: 'session_scheduled_reminder',
+          notificationId: '1004',
+          unreadCount: '2',
+        },
+        2,
+      );
     });
   });
 

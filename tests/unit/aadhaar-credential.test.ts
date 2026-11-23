@@ -3,6 +3,7 @@ import AdmZip from 'adm-zip';
 import {
   extractJwtFromAadhaarText,
   extractJwtFromAadhaarZip,
+  processAadhaarCredentialZip,
 } from '../../src/utils/aadhaar-credential';
 
 describe('Aadhaar shared credential ZIP', () => {
@@ -21,14 +22,24 @@ describe('Aadhaar shared credential ZIP', () => {
   });
 
   it('extracts the issuer JWT from an SD-JWT TXT file', () => {
-    const disclosure = Buffer.from(JSON.stringify(['salt', 'ResidentName', 'Test User'])).toString('base64url');
+    const disclosure = Buffer.from(JSON.stringify(['salt', 'ResidentName', 'Test User'])).toString(
+      'base64url',
+    );
     const zip = new AdmZip();
     zip.addFile('sdjwt.txt', Buffer.from(`${token}~${disclosure}~`));
     expect(extractJwtFromAadhaarZip(zip.toBuffer())).toBe(token);
   });
 
   it('extracts the issuer JWT when the Aadhaar app shares sdjwt.txt directly', () => {
-    const disclosure = Buffer.from(JSON.stringify(['salt', 'ResidentName', 'Test User'])).toString('base64url');
+    const disclosure = Buffer.from(JSON.stringify(['salt', 'ResidentName', 'Test User'])).toString(
+      'base64url',
+    );
     expect(extractJwtFromAadhaarText(Buffer.from(`${token}~${disclosure}~`))).toBe(token);
+  });
+
+  it('does not process a directly uploaded sdjwt.txt as an Aadhaar ZIP', async () => {
+    await expect(processAadhaarCredentialZip(Buffer.from(token))).rejects.toThrow(
+      'Only PNG/JPG files from DigiLocker and ZIP files from the Aadhaar app are accepted.',
+    );
   });
 });

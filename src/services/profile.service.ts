@@ -60,6 +60,8 @@ export type ProfileUpsertInput = {
   instantCategories?: string[] | null;
   instantNote?: string | null;
   profileVisibility?: boolean;
+  showDistanceAndArea?: boolean;
+  showGenderWiseRatings?: boolean;
   notifyRequests?: boolean;
   notifyChat?: boolean;
   notifyReminders?: boolean;
@@ -77,6 +79,41 @@ export type AadhaarImageDetailsInput = {
   maskedAadhaar?: string | null;
   address?: string | null;
 };
+
+function parseAadhaarImageDob(value: string): Date | undefined {
+  const parts = value.trim().split(/[-/]/);
+  if (parts.length !== 3) return undefined;
+  const first = Number(parts[0]);
+  const second = Number(parts[1]);
+  const third = Number(parts[2]);
+  const [year, month, day] =
+    parts[0].length === 4 ? [first, second, third] : [third, second, first];
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() + 1 !== month ||
+    parsed.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return parsed;
+}
+
+function normalizedAadhaarGender(value: string | null | undefined): string {
+  const normalized = (value ?? '').trim().toLowerCase();
+  if (['m', 'male', 'man'].includes(normalized)) return 'male';
+  if (['f', 'female', 'woman'].includes(normalized)) return 'female';
+  if (['o', 'other'].includes(normalized)) return 'other';
+  return normalized;
+}
+
+function displayedAadhaarGender(value: string): string {
+  const normalized = normalizedAadhaarGender(value);
+  if (normalized === 'male') return 'Male';
+  if (normalized === 'female') return 'Female';
+  if (normalized === 'other') return 'Other';
+  return value.trim();
+}
 
 function normalizeTimeRange(value?: string | null): string | null {
   if (!value) {
@@ -167,6 +204,8 @@ export class ProfileService {
         instantCategories: true,
         instantNote: true,
         profileVisibility: true,
+        showDistanceAndArea: true,
+        showGenderWiseRatings: true,
         notifyRequests: true,
         notifyChat: true,
         notifyReminders: true,
@@ -182,12 +221,10 @@ export class ProfileService {
     });
 
     const effectiveDob =
-      existingProfile?.aadhaarVerified && existingProfile.dob
-        ? existingProfile.dob
-        : data.dob;
+      existingProfile?.aadhaarVerified && existingProfile.dob ? existingProfile.dob : data.dob;
     enforceAgeRestriction(effectiveDob);
 
-    // Every admitted user (age 18-65) receives the full application experience.
+    // Every admitted adult receives the full application experience.
     // Keep the field false for compatibility with the existing database schema.
     const isMinor = false;
     const requestedInstantAvailable =
@@ -211,6 +248,14 @@ export class ProfileService {
       data.profileVisibility !== undefined
         ? data.profileVisibility
         : (existingProfile?.profileVisibility ?? true);
+    const showDistanceAndArea =
+      data.showDistanceAndArea !== undefined
+        ? data.showDistanceAndArea
+        : (existingProfile?.showDistanceAndArea ?? true);
+    const showGenderWiseRatings =
+      data.showGenderWiseRatings !== undefined
+        ? data.showGenderWiseRatings
+        : (existingProfile?.showGenderWiseRatings ?? false);
     const instantAvailable = requestedInstantAvailable;
     const notifyRequests =
       data.notifyRequests !== undefined
@@ -243,11 +288,11 @@ export class ProfileService {
       ? requestedDefaultUpiId!
       : upiIds.includes(existingProfile?.defaultUpiId ?? '')
         ? existingProfile!.defaultUpiId
-        : upiIds[0] ?? null;
+        : (upiIds[0] ?? null);
 
     const fullWeekDays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
     const fullWeekAvailability = Object.fromEntries(
-      fullWeekDays.map((day) => [day, { start: '00:00', end: '23:00' }]),
+      fullWeekDays.map((day) => [day, { start: '00:00', end: '23:59' }]),
     );
     const isNewProfile = existingProfile === null;
     const incomingAvailabilityIsEmpty =
@@ -295,14 +340,13 @@ export class ProfileService {
       interests: data.interests ?? [],
       availableDays: useDefaultAvailability ? fullWeekDays : (data.availableDays ?? []),
       availableTimeRange: useDefaultAvailability
-        ? '00:00 - 23:00'
+        ? '00:00 - 23:59'
         : normalizeTimeRange(data.availableTimeRange),
-      weeklyAvailability:
-        useDefaultAvailability
-          ? fullWeekAvailability
-          : data.weeklyAvailability === undefined
-          ? existingProfile?.weeklyAvailability ?? Prisma.JsonNull
-          : data.weeklyAvailability ?? Prisma.JsonNull,
+      weeklyAvailability: useDefaultAvailability
+        ? fullWeekAvailability
+        : data.weeklyAvailability === undefined
+          ? (existingProfile?.weeklyAvailability ?? Prisma.JsonNull)
+          : (data.weeklyAvailability ?? Prisma.JsonNull),
       bestTime: data.bestTime ?? null,
       comfortPreferredPlaces: data.comfortPreferredPlaces ?? null,
       comfortTravelRange: data.comfortTravelRange ?? null,
@@ -341,6 +385,8 @@ export class ProfileService {
       instantCategories: instantAvailable ? instantCategories : [],
       instantNote: instantAvailable ? instantNote : null,
       profileVisibility,
+      showDistanceAndArea,
+      showGenderWiseRatings,
       notifyRequests,
       notifyChat,
       notifyReminders,
@@ -378,6 +424,27 @@ export class ProfileService {
     return profile;
   }
 
+  public static async updatePrivacySettings(
+    userId: number,
+    data: { showDistanceAndArea?: boolean; showGenderWiseRatings?: boolean },
+  ): Promise<Profile> {
+    const existing = await prisma.profile.findUnique({ where: { userId } });
+    if (!existing) {
+      throw new AppError('Profile not found for this user.', 404);
+    }
+    return prisma.profile.update({
+      where: { userId },
+      data: {
+        ...(data.showDistanceAndArea !== undefined
+          ? { showDistanceAndArea: data.showDistanceAndArea }
+          : {}),
+        ...(data.showGenderWiseRatings !== undefined
+          ? { showGenderWiseRatings: data.showGenderWiseRatings }
+          : {}),
+      },
+    });
+  }
+
   /**
    * Get a user profile by user ID
    */
@@ -404,6 +471,7 @@ export class ProfileService {
       data: {
         aadhaarVerified: true,
         aadhaarMasked: maskAadhaar(digits),
+        aadhaarVerificationMethod: 'manual',
       },
     });
     return {
@@ -462,6 +530,7 @@ export class ProfileService {
       data: {
         aadhaarVerified: true,
         aadhaarMasked: maskedAadhaar,
+        aadhaarVerificationMethod: 'aadhaar_qr',
       },
     });
 
@@ -477,31 +546,65 @@ export class ProfileService {
   public static async storeAadhaarImageDetails(
     userId: number,
     input: AadhaarImageDetailsInput,
-  ): Promise<{ profile: Profile; details: Prisma.JsonObject; message: string }> {
+  ): Promise<{
+    profile: Profile;
+    details: Prisma.JsonObject;
+    updatedFields: string[];
+    message: string;
+  }> {
     const existing = await prisma.profile.findUnique({ where: { userId } });
     if (!existing) {
       throw new AppError('Profile not found for this user.', 404);
     }
+    const aadhaarName = input.name?.trim();
+    const aadhaarDob = input.dob?.trim();
+    const aadhaarGender = input.gender?.trim();
+    const aadhaarMasked = input.maskedAadhaar?.trim();
+    if (!aadhaarName || !aadhaarDob || !aadhaarGender || !aadhaarMasked) {
+      throw new AppError(
+        'Name, DOB, gender, and masked Aadhaar number are required for verification.',
+        400,
+      );
+    }
+    const parsedDob = parseAadhaarImageDob(aadhaarDob);
+    if (!parsedDob) {
+      throw new AppError('The DigiLocker Aadhaar image contains an invalid DOB.', 400);
+    }
+    enforceAgeRestriction(parsedDob);
+    const verifiedGender = displayedAadhaarGender(aadhaarGender);
+    const dobChanged = !existing.dob || existing.dob.getTime() !== parsedDob.getTime();
+    const genderChanged =
+      normalizedAadhaarGender(existing.gender) !== normalizedAadhaarGender(verifiedGender);
     const details: Prisma.JsonObject = {
-      ...(input.name?.trim() ? { name: input.name.trim() } : {}),
-      ...(input.dob?.trim() ? { dob: input.dob.trim() } : {}),
-      ...(input.gender?.trim() ? { gender: input.gender.trim() } : {}),
-      ...(input.maskedAadhaar?.trim()
-        ? { maskedAadhaar: input.maskedAadhaar.trim() }
-        : {}),
+      name: aadhaarName,
+      dob: aadhaarDob,
+      gender: aadhaarGender,
+      maskedAadhaar: aadhaarMasked,
       ...(input.address?.trim() ? { address: input.address.trim() } : {}),
       scannedAt: new Date().toISOString(),
       source: 'digilocker_image_ocr',
-      verified: false,
+      verified: true,
     };
     const profile = await prisma.profile.update({
       where: { userId },
-      data: { aadhaarImageDetails: details },
+      data: {
+        aadhaarImageDetails: details,
+        aadhaarVerified: true,
+        aadhaarMasked,
+        aadhaarName,
+        aadhaarAddress: input.address?.trim() || null,
+        aadhaarVerificationMethod: 'digilocker',
+        ...(dobChanged ? { dob: parsedDob } : {}),
+        ...(genderChanged ? { gender: verifiedGender } : {}),
+      },
     });
     return {
       profile,
       details,
-      message: 'Aadhaar details read from the DigiLocker image were saved.',
+      updatedFields: [dobChanged ? 'dob' : null, genderChanged ? 'gender' : null].filter(
+        (field): field is string => field !== null,
+      ),
+      message: 'Aadhaar verified successfully using the DigiLocker image.',
     };
   }
 
@@ -601,6 +704,17 @@ export class ProfileService {
         longitude: location.longitude,
         ...(location.location !== undefined ? { location: location.location.trim() || null } : {}),
       },
+    });
+  }
+
+  public static async clearLocation(userId: number): Promise<Profile> {
+    const profile = await prisma.profile.findUnique({ where: { userId } });
+    if (!profile) {
+      throw new AppError('Profile not found', 404);
+    }
+    return prisma.profile.update({
+      where: { userId },
+      data: { latitude: null, longitude: null },
     });
   }
 

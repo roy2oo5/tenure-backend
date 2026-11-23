@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Role } from '@prisma/client';
+import { AGE_RESTRICTION_MESSAGE, isAgeAllowed } from '../utils/age-restriction';
 
 export const phoneAuthSchema = z.object({
   body: z
@@ -17,8 +18,15 @@ export const registerSchema = z.object({
     password: z.string().min(8, 'Password must be at least 8 characters long'),
     name: z.string().optional(),
     phone: z.string().optional(),
-      role: z.nativeEnum(Role).optional(),
-      deviceId: z.string().min(16).max(128),
+    dob: z.preprocess(
+      (arg) => (typeof arg === 'string' ? new Date(arg) : arg),
+      z.date({
+        required_error: 'Date of birth is required',
+        invalid_type_error: 'Invalid date of birth format',
+      }).refine(isAgeAllowed, AGE_RESTRICTION_MESSAGE),
+    ),
+    role: z.nativeEnum(Role).optional(),
+    deviceId: z.string().min(16).max(128),
   }),
 });
 

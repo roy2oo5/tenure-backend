@@ -1,5 +1,5 @@
 import { prisma } from '../config/database';
-import { Notification, RequestStatus } from '@prisma/client';
+import { Notification, Prisma, RequestStatus } from '@prisma/client';
 import { AppError } from '../utils/app-error';
 import { sendPushNotification } from '../config/firebase';
 import { logger } from '../utils/logger';
@@ -15,6 +15,28 @@ export class NotificationService {
     message: string,
     actorUserId?: number,
   ): Promise<Notification> {
+    const notification = await this.createNotificationRecord(userId, kind, message, actorUserId);
+    if (!notification) throw new AppError('Unable to create notification', 500);
+    return notification;
+  }
+
+  /** Creates and delivers a notification once across restarts and instances. */
+  public static createNotificationOnce(
+    userId: number,
+    kind: string,
+    message: string,
+    dedupeKey: string,
+  ): Promise<Notification | null> {
+    return this.createNotificationRecord(userId, kind, message, undefined, dedupeKey);
+  }
+
+  private static async createNotificationRecord(
+    userId: number,
+    kind: string,
+    message: string,
+    actorUserId?: number,
+    dedupeKey?: string,
+  ): Promise<Notification | null> {
     const actor = actorUserId
       ? await prisma.user.findUnique({
           where: { id: actorUserId },
@@ -25,19 +47,32 @@ export class NotificationService {
           },
         })
       : null;
-    const notification = await prisma.notification.create({
-      data: {
-        userId,
-        kind,
-        message,
-        ...(actor
-          ? {
-              actorName: actor.profile?.fullName ?? actor.name ?? 'TenureMate user',
-              actorTenureId: actor.tenureId ?? null,
-            }
-          : {}),
-      },
-    });
+    let notification: Notification;
+    try {
+      notification = await prisma.notification.create({
+        data: {
+          userId,
+          kind,
+          message,
+          ...(dedupeKey ? { dedupeKey } : {}),
+          ...(actor
+            ? {
+                actorName: actor.profile?.fullName ?? actor.name ?? 'TenureMate user',
+                actorTenureId: actor.tenureId ?? null,
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      if (
+        dedupeKey &&
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return null;
+      }
+      throw error;
+    }
 
     // The global socket is the foreground delivery path. Push notifications
     // remain the background/offline path, while connected clients can refresh
@@ -66,8 +101,12 @@ export class NotificationService {
           title = 'Call Notification';
         } else if (kind === 'chat_message' || kind === 'message') {
           title = 'New Message';
+        } else if (kind === 'session_scheduled_reminder') {
+          title = 'Support Reminder';
         } else if (kind.startsWith('session_')) {
           title = 'Meeting Update';
+        } else if (kind === 'festival_wish') {
+          title = 'Festival Wishes';
         }
         sendPushNotification(
           user.fcmToken,
@@ -121,8 +160,22 @@ export class NotificationService {
             status: { in: [RequestStatus.EXPIRED, RequestStatus.CANCELLED] },
           },
           include: {
-            sender: { select: { id: true, name: true, tenureId: true, profile: { select: { fullName: true } } } },
-            receiver: { select: { id: true, name: true, tenureId: true, profile: { select: { fullName: true } } } },
+            sender: {
+              select: {
+                id: true,
+                name: true,
+                tenureId: true,
+                profile: { select: { fullName: true } },
+              },
+            },
+            receiver: {
+              select: {
+                id: true,
+                name: true,
+                tenureId: true,
+                profile: { select: { fullName: true } },
+              },
+            },
           },
           orderBy: { updatedAt: 'desc' },
         });

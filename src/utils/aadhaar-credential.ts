@@ -12,13 +12,15 @@ let cachedJwks: { expiresAt: number; keys: Jwk[] } | undefined;
 
 // Snapshot of the UIDAI signing key currently used by Aadhaar App credentials.
 // Online JWKS remains authoritative and refreshes this cache when reachable.
-const BUNDLED_UIDAI_JWKS: Jwk[] = [{
-  use: 'sig',
-  kty: 'RSA',
-  e: 'AQAB',
-  kid: 'uidai-37a8e742-c375-443c-8ce5-8b7a0822cb6b',
-  n: 'rHKsQEpYG8nmC-Jr8PKYqd8XMnZ3EIsd4wKmlLlppvNtCvdrJbBU8lmPmebSdnQa-nAkdWhRMn34zpbFcbU2KKLd4td0eubljxS3J6_mEFukyDB5-QVX7ktRZpaCeIBEc0Tt8YaD9vqkiaBhrWPIMKfw96zifzGxLbNjwKokNhpaHt-QKJe5TB5s7opS5GiJbnTjS6-PCFfDsrdrTplJOd9G8MIhgO1gnrwQ4ccPuyd4LBovB1MrCI8vUpyVV4RuCHSM3OtWgiAdLDgqDuBjfMiM4MUjlZrQCFPRL4K2XoeH5gGqaMfxta_X40n9bM4nnuqModC2T1MPWrQRh3nJbXfGaVB0QzdAWmOA7ZbDriQSbuRsVFgVy8DUcKlWRXhhCp5UqtZVFojWon1xkKZOhC9hpC67H7xLpGy6xRO8o_beqeGZNQs07jg65UVfFSKGzh3kRfN8kCKrIyuJLeT36qgilQOGOX0j_ZqN1Uuaf47O3NFz3xyj7J3ufHE1Y9aLoAzFakbYrEsHqzVJZKqf7v67HhU46ukI6CWqNlXtjdMgGYZG4LixhfXYVIbssjxJScvagE9nhpfjlZB-fnq3MIT57bVZRpEztBJJbcMSQQRc42ZH2GNb2yh-2Hi3UrCa8MiKGnYii5YILGPHjPrj_lNEByYpZq8RVzbAD89eYxc',
-}];
+const BUNDLED_UIDAI_JWKS: Jwk[] = [
+  {
+    use: 'sig',
+    kty: 'RSA',
+    e: 'AQAB',
+    kid: 'uidai-37a8e742-c375-443c-8ce5-8b7a0822cb6b',
+    n: 'rHKsQEpYG8nmC-Jr8PKYqd8XMnZ3EIsd4wKmlLlppvNtCvdrJbBU8lmPmebSdnQa-nAkdWhRMn34zpbFcbU2KKLd4td0eubljxS3J6_mEFukyDB5-QVX7ktRZpaCeIBEc0Tt8YaD9vqkiaBhrWPIMKfw96zifzGxLbNjwKokNhpaHt-QKJe5TB5s7opS5GiJbnTjS6-PCFfDsrdrTplJOd9G8MIhgO1gnrwQ4ccPuyd4LBovB1MrCI8vUpyVV4RuCHSM3OtWgiAdLDgqDuBjfMiM4MUjlZrQCFPRL4K2XoeH5gGqaMfxta_X40n9bM4nnuqModC2T1MPWrQRh3nJbXfGaVB0QzdAWmOA7ZbDriQSbuRsVFgVy8DUcKlWRXhhCp5UqtZVFojWon1xkKZOhC9hpC67H7xLpGy6xRO8o_beqeGZNQs07jg65UVfFSKGzh3kRfN8kCKrIyuJLeT36qgilQOGOX0j_ZqN1Uuaf47O3NFz3xyj7J3ufHE1Y9aLoAzFakbYrEsHqzVJZKqf7v67HhU46ukI6CWqNlXtjdMgGYZG4LixhfXYVIbssjxJScvagE9nhpfjlZB-fnq3MIT57bVZRpEztBJJbcMSQQRc42ZH2GNb2yh-2Hi3UrCa8MiKGnYii5YILGPHjPrj_lNEByYpZq8RVzbAD89eYxc',
+  },
+];
 
 export type AadhaarCredentialClaims = {
   name: string;
@@ -74,7 +76,8 @@ function findStructuredClaim(value: unknown, keys: Set<string>): string | undefi
   return undefined;
 }
 
-const compactJwsPattern = /([A-Za-z0-9_-]+={0,2})\s*\.\s*([A-Za-z0-9_-]+={0,2})\s*\.\s*([A-Za-z0-9_-]+={0,2})/;
+const compactJwsPattern =
+  /([A-Za-z0-9_-]+={0,2})\s*\.\s*([A-Za-z0-9_-]+={0,2})\s*\.\s*([A-Za-z0-9_-]+={0,2})/;
 
 type ExtractedSdJwt = {
   token: string;
@@ -120,7 +123,10 @@ export function extractJwtFromAadhaarText(textBuffer: Buffer): string {
 }
 
 function extractSdJwtFromText(rawText: string): ExtractedSdJwt | undefined {
-  const text = rawText.replace(/^\uFEFF/, '').replace(/\0/g, '').trim();
+  const text = rawText
+    .replace(/^\uFEFF/, '')
+    .replace(/\0/g, '')
+    .trim();
   const token = compactJwsFromText(text);
   if (!token) return undefined;
 
@@ -128,7 +134,11 @@ function extractSdJwtFromText(rawText: string): ExtractedSdJwt | undefined {
   for (const encoded of text.split('~').slice(1).filter(Boolean)) {
     try {
       const disclosure = JSON.parse(decodeBase64Url(encoded.trim()).toString('utf8')) as unknown;
-      if (Array.isArray(disclosure) && disclosure.length >= 3 && typeof disclosure[1] === 'string') {
+      if (
+        Array.isArray(disclosure) &&
+        disclosure.length >= 3 &&
+        typeof disclosure[1] === 'string'
+      ) {
         disclosures.push({ encoded: encoded.trim(), name: disclosure[1], value: disclosure[2] });
       }
     } catch {
@@ -145,12 +155,11 @@ function extractSdJwtFromAadhaarZip(zipBuffer: Buffer): ExtractedSdJwt {
   } catch {
     throw new AppError('The shared file is not a valid Aadhaar ZIP.', 400);
   }
-  const entries = zip.getEntries().filter(
-    (entry) =>
-      !entry.isDirectory &&
-      entry.header.size > 0 &&
-      entry.header.size < 2 * 1024 * 1024,
-  );
+  const entries = zip
+    .getEntries()
+    .filter(
+      (entry) => !entry.isDirectory && entry.header.size > 0 && entry.header.size < 2 * 1024 * 1024,
+    );
   const orderedEntries = [...entries].sort((left, right) => {
     const leftTxt = left.entryName.toLowerCase().endsWith('.txt') ? 0 : 1;
     const rightTxt = right.entryName.toLowerCase().endsWith('.txt') ? 0 : 1;
@@ -192,7 +201,7 @@ async function getUidaiCredentialPublicKey(header: JwtHeader): Promise<string> {
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) throw new Error(`UIDAI JWKS returned ${response.status}`);
-      const body = await response.json() as { keys?: Jwk[] };
+      const body = (await response.json()) as { keys?: Jwk[] };
       if (!Array.isArray(body.keys) || !body.keys.length) throw new Error('UIDAI JWKS is empty');
       cachedJwks = { keys: body.keys, expiresAt: Date.now() + UIDAI_JWKS_CACHE_MS };
     }
@@ -202,7 +211,8 @@ async function getUidaiCredentialPublicKey(header: JwtHeader): Promise<string> {
     keys = BUNDLED_UIDAI_JWKS;
   }
   const jwk = keys.find(
-    (candidate) => candidate.kid === header.kid && candidate.kty === 'RSA' && candidate.use === 'sig',
+    (candidate) =>
+      candidate.kid === header.kid && candidate.kty === 'RSA' && candidate.use === 'sig',
   );
   if (!jwk) {
     throw new AppError(
@@ -212,28 +222,34 @@ async function getUidaiCredentialPublicKey(header: JwtHeader): Promise<string> {
       keys === BUNDLED_UIDAI_JWKS ? 503 : 400,
     );
   }
-  return crypto.createPublicKey({ key: jwk, format: 'jwk' }).export({
-    type: 'spki', format: 'pem',
-  }).toString();
+  return crypto
+    .createPublicKey({ key: jwk, format: 'jwk' })
+    .export({
+      type: 'spki',
+      format: 'pem',
+    })
+    .toString();
 }
 
-export async function processAadhaarCredentialZip(zipBuffer: Buffer): Promise<AadhaarCredentialClaims> {
+export async function processAadhaarCredentialZip(
+  zipBuffer: Buffer,
+): Promise<AadhaarCredentialClaims> {
   if (!zipBuffer.length || zipBuffer.length > 10 * 1024 * 1024) {
     throw new AppError('The shared Aadhaar credential is empty or too large.', 400);
   }
-  const hasZipSignature = zipBuffer.length >= 4 &&
-    zipBuffer[0] === 0x50 && zipBuffer[1] === 0x4b &&
+  const hasZipSignature =
+    zipBuffer.length >= 4 &&
+    zipBuffer[0] === 0x50 &&
+    zipBuffer[1] === 0x4b &&
     [0x03, 0x05, 0x07].includes(zipBuffer[2]) &&
     [0x04, 0x06, 0x08].includes(zipBuffer[3]);
-  const credential = hasZipSignature
-    ? extractSdJwtFromAadhaarZip(zipBuffer)
-    : (() => {
-      const extracted = extractSdJwtFromText(zipBuffer.toString('utf8'));
-      if (!extracted) {
-        throw new AppError('The Aadhaar sdjwt.txt does not contain a supported signed JWT.', 400);
-      }
-      return extracted;
-    })();
+  if (!hasZipSignature) {
+    throw new AppError(
+      'Only PNG/JPG files from DigiLocker and ZIP files from the Aadhaar app are accepted.',
+      400,
+    );
+  }
+  const credential = extractSdJwtFromAadhaarZip(zipBuffer);
   const token = credential.token;
 
   const decoded = jwt.decode(token, { complete: true });
@@ -256,18 +272,24 @@ export async function processAadhaarCredentialZip(zipBuffer: Buffer): Promise<Aa
     throw new AppError('The Aadhaar credential signature is invalid.', 400);
   }
   const allowedDisclosureDigests = new Set(
-    Array.isArray(payload._sd) ? payload._sd.filter((item): item is string => typeof item === 'string') : [],
+    Array.isArray(payload._sd)
+      ? payload._sd.filter((item): item is string => typeof item === 'string')
+      : [],
   );
   const disclosedClaims: Record<string, unknown> = {};
   for (const disclosure of credential.disclosures) {
-    const digest = crypto.createHash('sha256').update(disclosure.encoded, 'ascii').digest('base64url');
+    const digest = crypto
+      .createHash('sha256')
+      .update(disclosure.encoded, 'ascii')
+      .digest('base64url');
     if (!allowedDisclosureDigests.has(digest)) {
       throw new AppError('The Aadhaar credential contains an invalid disclosure.', 400);
     }
     disclosedClaims[disclosure.name] = disclosure.value;
   }
   const issuer = findClaim(payload, new Set(['iss', 'issuer']));
-  if (issuer !== UIDAI_CREDENTIAL_ISSUER) throw new AppError('The credential was not issued by UIDAI Pehchaan.', 400);
+  if (issuer !== UIDAI_CREDENTIAL_ISSUER)
+    throw new AppError('The credential was not issued by UIDAI Pehchaan.', 400);
   const claims = { ...payload, ...disclosedClaims };
   const name = findClaim(claims, new Set(['name', 'fullname', 'residentname']));
   const dob = findClaim(claims, new Set(['dob', 'dateofbirth', 'birthdate']));
@@ -281,7 +303,10 @@ export async function processAadhaarCredentialZip(zipBuffer: Buffer): Promise<Aa
     new Set(['address', 'fulladdress', 'full_address', 'residentaddress']),
   );
   if (!name || !dob || !gender || !maskedAadhaar || !address) {
-    throw new AppError('Aadhaar name, DOB, gender, masked Aadhaar, and address must be shared.', 400);
+    throw new AppError(
+      'Aadhaar name, DOB, gender, masked Aadhaar, and address must be shared.',
+      400,
+    );
   }
   return {
     name,
@@ -290,10 +315,7 @@ export async function processAadhaarCredentialZip(zipBuffer: Buffer): Promise<Aa
     maskedAadhaar,
     address,
     issuer,
-    referenceId: findClaim(
-      claims,
-      new Set(['referenceid', 'reference_id', 'refid', 'maskeduid']),
-    ),
+    referenceId: findClaim(claims, new Set(['referenceid', 'reference_id', 'refid', 'maskeduid'])),
     credentialHash: crypto.createHash('sha256').update(zipBuffer).digest('hex'),
   };
 }

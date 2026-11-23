@@ -476,7 +476,7 @@ export function initWebSocket(server: HttpServer) {
                 select: { otp: true },
               });
               if (otpRequest?.otp) {
-                // The request sender is the beneficiary: only they receive
+                // The request sender is the requester: only they receive
                 // the code. The receiver/supporter enters it to start.
                 sendToUserForRequest(meetRequest.senderId, requestId, {
                   event: 'otp_ready',
@@ -487,7 +487,7 @@ export function initWebSocket(server: HttpServer) {
                 sendToUserForRequest(meetRequest.receiverId, requestId, {
                   event: 'otp_ready',
                   requestId,
-                  message: 'You are within 20 m. Ask the beneficiary for the OTP.',
+                  message: 'You are within 20 m. Ask the requester for the OTP.',
                 });
               }
             }

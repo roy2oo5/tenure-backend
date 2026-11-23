@@ -18,6 +18,7 @@ import {
 } from './request-expiration.service';
 import { restoreReadyNow, suspendReadyNow } from './ready-now.service';
 import { scheduleScheduledSessionReminder } from './scheduled-session-reminder.service';
+import { calculateAgeFromDob } from '../utils/age-restriction';
 
 export type CreateRequestInput = {
   receiverId: number;
@@ -54,8 +55,9 @@ export type QuickPickInput = {
   latitude: number;
   longitude: number;
   hourlyRate: number;
-  durationMinutes: number;
+  durationMinutes: number | null;
   responseTime: number;
+  scheduledStartAt?: string | null;
   radiusKm?: number;
   timezoneOffsetMinutes: number;
   bookingFor?: 'self' | 'someone_else';
@@ -69,6 +71,10 @@ export type QuickPickInput = {
   extraSupportAmount?: number | null;
   neededMateVehicleTypes?: Array<'two_wheeler' | 'four_wheeler'>;
   offeredRequesterVehicleType?: 'two_wheeler' | 'four_wheeler' | null;
+  gender?: 'male' | 'female' | 'other';
+  minimumAge?: number;
+  maximumAge?: number;
+  languages?: string[];
 };
 
 function distanceBetweenKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -77,6 +83,39 @@ function distanceBetweenKm(lat1: number, lon1: number, lat2: number, lon2: numbe
     Math.sin(radians(lat2 - lat1) / 2) ** 2 +
     Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(radians(lon2 - lon1) / 2) ** 2;
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizedGender(gender: string | null | undefined): 'male' | 'female' | 'other' | null {
+  const value = gender?.trim().toLowerCase();
+  if (!value) return null;
+  if (value === 'male' || value === 'man') return 'male';
+  if (value === 'female' || value === 'woman') return 'female';
+  return 'other';
+}
+
+function matchesQuickPickFilters(
+  profile: { gender: string | null; dob: Date | null; languages: string[] },
+  input: QuickPickInput,
+  today: Date,
+): boolean {
+  if (input.gender && normalizedGender(profile.gender) !== input.gender) return false;
+
+  if (input.minimumAge !== undefined || input.maximumAge !== undefined) {
+    if (!profile.dob) return false;
+    const age = calculateAgeFromDob(profile.dob, today);
+    if (input.minimumAge !== undefined && age < input.minimumAge) return false;
+    if (input.maximumAge !== undefined && age > input.maximumAge) return false;
+  }
+
+  const requestedLanguages = (input.languages ?? [])
+    .map((language) => language.trim().toLowerCase())
+    .filter(Boolean);
+  if (requestedLanguages.length > 0) {
+    const profileLanguages = new Set(profile.languages.map((language) => language.toLowerCase()));
+    if (!requestedLanguages.some((language) => profileLanguages.has(language))) return false;
+  }
+
+  return true;
 }
 
 export type FrontendRequestStatus =
@@ -124,6 +163,8 @@ export type MappedRequest = {
   mateDob?: string | null;
   mateIsMinor: boolean;
   mateLocation?: string | null;
+  mateShowDistanceAndArea: boolean;
+  mateShowGenderWiseRatings: boolean;
   mateCategories: string[];
   mateCategoryRates: Record<string, number>;
   mateHourlyRate: number | null;
@@ -149,6 +190,7 @@ export type MappedRequest = {
   mateYoutube?: string | null;
   mateWebsite?: string | null;
   status: FrontendRequestStatus;
+  activeInRequestSections?: boolean;
   sentAt: string;
   historyEventAt?: string | null;
   historyActor?: 'you' | 'mate' | null;
@@ -184,12 +226,7 @@ export type MappedRequest = {
 };
 
 const SCHEDULED_REQUEST_LEAD_TIME_MS = 15 * 60 * 1000;
-const EXPIRABLE_STATUSES = [
-  RequestStatus.PENDING,
-  RequestStatus.ACCEPTED_BY_RECEIVER,
-  RequestStatus.CONFIRMED,
-] as RequestStatus[];
-const ACTIVE_DUPLICATE_REQUEST_STATUSES = [
+const ACTIVE_REQUEST_STATUSES = [
   RequestStatus.PENDING,
   RequestStatus.ACCEPTED_BY_RECEIVER,
   RequestStatus.CONFIRMED,
@@ -307,7 +344,8 @@ const mapRequestStatusWithSession = (
   return mapStatusToFrontend(status);
 };
 
-const isExpirableStatus = (status: RequestStatus): boolean => EXPIRABLE_STATUSES.includes(status);
+const isExpirableStatus = (status: RequestStatus): boolean =>
+  ACTIVE_REQUEST_STATUSES.includes(status);
 
 const shouldExpireRequest = (request: {
   status: RequestStatus;
@@ -376,6 +414,19 @@ const effectiveRequestStatus = (request: {
   }
   return request.status;
 };
+
+const appearsInActiveRequestSection = (request: {
+  status: RequestStatus;
+  fromDateTime?: Date | null;
+  timezoneOffsetMinutes?: number | null;
+  toDateTime?: Date | null;
+  responseDeadlineAt?: Date | null;
+  instantBooking?: boolean | null;
+  session?: { status: SessionStatus; endedAt?: Date | null } | null;
+  quickPickGroupId?: string | null;
+}): boolean =>
+  request.session?.status !== SessionStatus.ENDED &&
+  ACTIVE_REQUEST_STATUSES.includes(effectiveRequestStatus(request));
 
 const requestHistoryFields = (
   request: {
@@ -527,6 +578,7 @@ const categoryRatesRecord = (value?: Profile['categoryRates'] | null): Record<st
 };
 
 const profileLocation = (profile?: Profile | null): string | null => {
+  if (profile?.showDistanceAndArea === false) return null;
   const parts = [profile?.district, profile?.state, profile?.country]
     .map((value) => value?.trim())
     .filter(Boolean);
@@ -606,8 +658,10 @@ const profileFields = (user: {
       Boolean(profile?.livePhotoUrl?.trim()) ||
       gallery.some((uri) => uri.toLowerCase().includes('live-photo')),
     mateGalleryPhotos: publicGallery,
-    mateLatitude: profile?.latitude ?? null,
-    mateLongitude: profile?.longitude ?? null,
+    mateLatitude: profile?.showDistanceAndArea === false ? null : (profile?.latitude ?? null),
+    mateLongitude: profile?.showDistanceAndArea === false ? null : (profile?.longitude ?? null),
+    mateShowDistanceAndArea: profile?.showDistanceAndArea !== false,
+    mateShowGenderWiseRatings: profile?.showGenderWiseRatings === true,
     mateInstagram: profile?.instagram ?? null,
     mateFacebook: profile?.facebook ?? null,
     mateYoutube: profile?.youtube ?? null,
@@ -849,10 +903,46 @@ const requestFitsAvailability = (
 };
 
 export class RequestService {
+  public static async hasActiveRequests(
+    userId: number,
+    db: Pick<Prisma.TransactionClient, 'request'> = prisma,
+  ): Promise<boolean> {
+    const requests = await db.request.findMany({
+      where: {
+        OR: [{ senderId: userId }, { receiverId: userId }],
+        status: { in: ACTIVE_REQUEST_STATUSES },
+      },
+      select: {
+        status: true,
+        fromDateTime: true,
+        toDateTime: true,
+        timezoneOffsetMinutes: true,
+        responseDeadlineAt: true,
+        instantBooking: true,
+        quickPickGroupId: true,
+        session: { select: { status: true, endedAt: true } },
+      },
+    });
+    return requests.some(appearsInActiveRequestSection);
+  }
+
   public static async createQuickPick(senderId: number, input: QuickPickInput) {
     const now = new Date();
+    const scheduledStart = input.scheduledStartAt ? new Date(input.scheduledStartAt) : null;
+    if (
+      scheduledStart &&
+      (!Number.isFinite(scheduledStart.getTime()) || scheduledStart < minimumScheduledStart())
+    ) {
+      throw new AppError('Scheduled support must start at least 15 minutes from now', 400);
+    }
+    const requestStart = scheduledStart ?? now;
+    const instantBooking = scheduledStart == null;
+    const requestEnd =
+      input.durationMinutes == null
+        ? null
+        : new Date(requestStart.getTime() + input.durationMinutes * 60_000);
     const radiusKm = input.radiusKm ?? 50;
-    const { start, end } = localDayBounds(now, input.timezoneOffsetMinutes);
+    const { start, end } = localDayBounds(requestStart, input.timezoneOffsetMinutes);
     const bookingFor = input.bookingFor === 'someone_else' ? 'someone_else' : 'self';
     const beneficiaryName = normalizeOptionalText(input.beneficiaryName);
     if (bookingFor === 'someone_else' && !beneficiaryName) {
@@ -892,12 +982,31 @@ export class RequestService {
         isMinor: false,
         user: { isActive: true },
       },
-      select: { userId: true, latitude: true, longitude: true, categories: true },
+      select: {
+        userId: true,
+        latitude: true,
+        longitude: true,
+        categories: true,
+        gender: true,
+        dob: true,
+        languages: true,
+        availableDays: true,
+        availableTimeRange: true,
+        weeklyAvailability: true,
+      },
     });
     const nearbyIds = profiles
       .filter(
         (profile) =>
           profileAcceptsSupportBasedRequests(profile.categories) &&
+          matchesQuickPickFilters(profile, input, now) &&
+          (instantBooking ||
+            requestFitsAvailability(
+              profile,
+              requestStart,
+              requestEnd,
+              input.timezoneOffsetMinutes,
+            )) &&
           profile.latitude != null &&
           profile.longitude != null &&
           distanceBetweenKm(input.latitude, input.longitude, profile.latitude, profile.longitude) <=
@@ -1017,10 +1126,10 @@ export class RequestService {
           meetLocation: input.meetLocation,
           meetLocationLatitude: input.latitude,
           meetLocationLongitude: input.longitude,
-          fromDateTime: now,
-          toDateTime: new Date(now.getTime() + input.durationMinutes * 60_000),
+          fromDateTime: requestStart,
+          toDateTime: requestEnd,
           timezoneOffsetMinutes: input.timezoneOffsetMinutes,
-          instantBooking: true,
+          instantBooking,
           quickPickGroupId: groupId,
           responseDeadlineAt,
           quotedHourlyRate: input.hourlyRate,
@@ -1089,9 +1198,11 @@ export class RequestService {
                 request.cancellationFeeReason !== 'Response time elapsed',
             ) && requests.every((request) => request.status !== RequestStatus.PENDING)
           ? 'cancelled'
-          : requests[0].responseDeadlineAt != null && requests[0].responseDeadlineAt > new Date()
-            ? 'waiting'
-            : 'timed_out',
+          : requests.every((request) => request.status === RequestStatus.DECLINED)
+            ? 'all_rejected'
+            : requests[0].responseDeadlineAt != null && requests[0].responseDeadlineAt > new Date()
+              ? 'waiting'
+              : 'timed_out',
       responseDeadlineAt: requests[0].responseDeadlineAt?.toISOString() ?? null,
       responseTimeMinutes:
         requests[0].responseDeadlineAt && requests[0].createdAt
@@ -1274,7 +1385,7 @@ export class RequestService {
       where: {
         senderId,
         receiverId,
-        status: { in: ACTIVE_DUPLICATE_REQUEST_STATUSES },
+        status: { in: ACTIVE_REQUEST_STATUSES },
         OR: [
           {
             status: RequestStatus.PENDING,
@@ -1670,12 +1781,13 @@ export class RequestService {
         requestHourlyRate: req.quotedHourlyRate,
         ...profileFields(req.receiver),
         status: mapRequestStatusWithSession(effectiveRequestStatus(req), req.session),
+        activeInRequestSections: appearsInActiveRequestSection(req),
         sentAt: formatSentAt(req.createdAt),
         ...requestHistoryFields(req, userId, reportedRequestIds),
         sessionStatus: mapSessionStatus(req.session),
         sessionEndedAt: req.session?.endedAt?.toISOString() ?? null,
         sessionElapsedSec: req.session?.totalElapsedSeconds ?? null,
-        // The request sender (beneficiary) owns and shares the OTP.
+        // The request sender (requester) owns and shares the OTP.
         otp: req.otp,
         requesterGender: null,
         ...cancellationFields(req),
@@ -1714,6 +1826,7 @@ export class RequestService {
         requestHourlyRate: req.quotedHourlyRate,
         ...profileFields(req.sender),
         status: mapRequestStatusWithSession(effectiveRequestStatus(req), req.session),
+        activeInRequestSections: appearsInActiveRequestSection(req),
         sentAt: formatSentAt(req.createdAt),
         ...requestHistoryFields(req, userId, reportedRequestIds),
         sessionStatus: mapSessionStatus(req.session),
@@ -2258,7 +2371,7 @@ export class RequestService {
       ...profileFields(partner),
       status: mapStatusToFrontend(updatedRequest.status),
       sentAt: formatSentAt(updatedRequest.createdAt),
-      // The request sender is the beneficiary and is the sole holder of the
+      // The request sender is the requester and is the sole holder of the
       // OTP. The receiver/supporter enters it to start the session.
       otp: isSender ? updatedRequest.otp : null,
       ...(otpProximity != null

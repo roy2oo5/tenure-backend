@@ -1,10 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
 import { AppError } from '../utils/app-error';
-import { User } from '@prisma/client';
+import { Prisma, User } from '@prisma/client';
 import { disconnectUserForNewLogin, sendGlobalToAll } from './websocket.service';
 import { AuthSessionService } from './auth-session.service';
 import { enforceAgeRestriction } from '../utils/age-restriction';
+import { RequestService } from './request.service';
 
 export type UserWithoutPassword = Omit<User, 'password'>;
 
@@ -31,10 +32,15 @@ const normalizePhone = (phone: string): string => {
 };
 
 export class UserService {
-  public static async register(data: Prisma.UserCreateInput, deviceId: string): Promise<AuthResponse> {
+  public static async register(
+    data: Prisma.UserCreateInput,
+    deviceId: string,
+    dob?: Date,
+  ): Promise<AuthResponse> {
     if (!data.email || !data.password) {
       throw new AppError('Please provide email and password', 400);
     }
+    enforceAgeRestriction(dob);
     const email = data.email;
     const password = data.password;
 
@@ -290,7 +296,20 @@ export class UserService {
       where: { id },
     });
   }
-}
 
-// Import Prisma namespace to resolve compiler types
-import { Prisma } from '@prisma/client';
+  public static async deleteOwnAccount(id: number): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.$queryRaw<Array<{ id: number }>>(
+        Prisma.sql`SELECT "id" FROM "users" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      if (user.length === 0) throw new AppError('User not found', 404);
+      if (await RequestService.hasActiveRequests(id, tx)) {
+        throw new AppError(
+          'Resolve or complete all pending requests in Incoming Requests and Sent Requests before deleting your account.',
+          409,
+        );
+      }
+      await tx.user.delete({ where: { id } });
+    });
+  }
+}

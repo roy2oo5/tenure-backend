@@ -10,16 +10,11 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 let reminderTimer: NodeJS.Timeout | null = null;
 let reminderScheduledAt: number | null = null;
 
-function formatScheduledTime(fromDateTime: Date, timezoneOffsetMinutes: number): string {
-  // The request's offset records the local clock time selected by the
-  // beneficiary. Shift the UTC instant and format as UTC to preserve it.
-  const localWallClock = new Date(fromDateTime.getTime() + timezoneOffsetMinutes * 60 * 1000);
-  return new Intl.DateTimeFormat('en-IN', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: 'UTC',
-  }).format(localWallClock);
+function displayName(user: {
+  name: string | null;
+  profile: { fullName: string } | null;
+}): string {
+  return user.profile?.fullName?.trim() || user.name?.trim() || 'your support partner';
 }
 
 function armReminder(reminderAt: Date): void {
@@ -56,7 +51,18 @@ export async function sendDueScheduledSessionReminders(now = new Date()): Promis
       senderId: true,
       receiverId: true,
       fromDateTime: true,
-      timezoneOffsetMinutes: true,
+      sender: {
+        select: {
+          name: true,
+          profile: { select: { fullName: true } },
+        },
+      },
+      receiver: {
+        select: {
+          name: true,
+          profile: { select: { fullName: true } },
+        },
+      },
     },
   });
 
@@ -74,13 +80,17 @@ export async function sendDueScheduledSessionReminders(now = new Date()): Promis
     });
     if (claimed.count === 0) continue;
 
-    const message = `You have a support session scheduled at ${formatScheduledTime(
-      request.fromDateTime,
-      request.timezoneOffsetMinutes ?? 0,
-    )}.`;
     await Promise.all([
-      NotificationService.createNotification(request.senderId, 'session_scheduled_reminder', message),
-      NotificationService.createNotification(request.receiverId, 'session_scheduled_reminder', message),
+      NotificationService.createNotification(
+        request.senderId,
+        'session_scheduled_reminder',
+        `You have support today with ${displayName(request.receiver)}.`,
+      ),
+      NotificationService.createNotification(
+        request.receiverId,
+        'session_scheduled_reminder',
+        `You have support today with ${displayName(request.sender)}.`,
+      ),
     ]);
     sentCount += 1;
   }
