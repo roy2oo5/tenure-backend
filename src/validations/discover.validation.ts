@@ -11,6 +11,17 @@ const optionalNumber = z
     return Number.isFinite(parsed) ? parsed : undefined;
   });
 
+const vehicleType = z.enum(['two_wheeler', 'four_wheeler']);
+
+const vehicleTypesQuery = z.preprocess((value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const values = Array.isArray(value) ? value : [value];
+  return values
+    .flatMap((item) => item.toString().split(','))
+    .map((item) => item.trim())
+    .filter(Boolean);
+}, z.array(vehicleType).optional());
+
 export const discoverSearchSchema = z.object({
   query: z.object({
     q: z.string().optional(),
@@ -31,6 +42,8 @@ export const discoverSearchSchema = z.object({
     hourlyRateRange: z.enum(['all', 'under70', '70to200', '200to300', 'custom']).optional(),
     customHourlyRateMin: optionalNumber,
     customHourlyRateMax: optionalNumber,
+    requiredVehicleTypes: vehicleTypesQuery,
+    drivingVehicleType: vehicleType.optional(),
   }),
 });
 

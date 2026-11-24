@@ -13,3 +13,26 @@ describe('discover radius validation', () => {
     expect(discoverSearchSchema.safeParse({ query: { radiusKm } }).success).toBe(false);
   });
 });
+
+describe('discover vehicle preference validation', () => {
+  it('preserves the selected vehicle preferences for the discover controller', () => {
+    const parsed = discoverSearchSchema.safeParse({
+      query: {
+        requiredVehicleTypes: 'two_wheeler,four_wheeler',
+        drivingVehicleType: 'four_wheeler',
+      },
+    });
+
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.query.requiredVehicleTypes).toEqual(['two_wheeler', 'four_wheeler']);
+    expect(parsed.data.query.drivingVehicleType).toBe('four_wheeler');
+  });
+
+  it.each([{ requiredVehicleTypes: 'truck' }, { drivingVehicleType: 'truck' }])(
+    'rejects unsupported vehicle preferences: %o',
+    (query) => {
+      expect(discoverSearchSchema.safeParse({ query }).success).toBe(false);
+    },
+  );
+});

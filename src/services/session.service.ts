@@ -198,7 +198,7 @@ async function mapSession(session: any, currentUserId: number): Promise<MappedSe
       : 0;
   const billingAmount = parseFloat((supportAmount + extraSupportAmount).toFixed(2));
   const paymentQr =
-    isSender && session.status === SessionStatus.ENDED
+    session.status === SessionStatus.ENDED
       ? await prisma.paymentQr.findFirst({
           where: { ownerId: session.receiverId },
           orderBy: { createdAt: 'desc' },
@@ -414,23 +414,6 @@ async function publishEndedSession(
     }
   }
 
-  try {
-    await NotificationService.createNotification(
-      session.senderId,
-      'payment_sent',
-      `you paid ${mappedSender.billingAmount} to ${mappedSender.mateName}`,
-      session.receiverId,
-    );
-    await NotificationService.createNotification(
-      session.receiverId,
-      'payment_received',
-      `you received ${mappedReceiver.billingAmount} from ${mappedReceiver.mateName}`,
-      session.senderId,
-    );
-  } catch (notifErr: any) {
-    console.error('Failed to create session billing notifications:', notifErr.message);
-  }
-
   return { mappedSender, mappedReceiver };
 }
 
@@ -614,6 +597,22 @@ export class SessionService {
       mapSession(updated, updated.receiverId),
     ]);
     broadcastSessionUpdate(updated, mappedSender, mappedReceiver);
+    try {
+      await NotificationService.createNotification(
+        updated.senderId,
+        'payment_sent',
+        `you paid ${mappedSender.billingAmount} to ${mappedSender.mateName}`,
+        updated.receiverId,
+      );
+      await NotificationService.createNotification(
+        updated.receiverId,
+        'payment_received',
+        `you received ${mappedReceiver.billingAmount} from ${mappedReceiver.mateName}`,
+        updated.senderId,
+      );
+    } catch (notifErr: any) {
+      console.error('Failed to create session billing notifications:', notifErr.message);
+    }
     return mappedSender;
   }
 

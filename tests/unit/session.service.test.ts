@@ -582,6 +582,7 @@ describe('SessionService', () => {
         });
       });
       (prisma.user.findUnique as any).mockResolvedValue(mockReceiverUser); // receiver is the mate (rate 60)
+      (prisma.paymentQr.findFirst as any).mockResolvedValue({ id: 7 });
 
       // Receiver is the supporter, so their end action is immediate.
       const result = await SessionService.endSession(2, 101);
@@ -589,9 +590,11 @@ describe('SessionService', () => {
       expect(result.lastActionBy).toBeNull();
       expect(result.elapsedSec).toBeGreaterThanOrEqual(3600);
       expect(result.billingAmount).toBeCloseTo(50.0, 1);
+      expect(result.paymentReceiverQrAvailable).toBe(true);
       expect(prisma.message.deleteMany).toHaveBeenCalledWith({
         where: { requestId: 101 },
       });
+      expect(prisma.notification.create).not.toHaveBeenCalled();
     });
 
     it('adds the selected extra-support amount to billing at the fixed request rate', async () => {
@@ -664,6 +667,9 @@ describe('SessionService', () => {
         quotedHourlyRate: 50,
       });
       (prisma.profile.findFirst as any).mockResolvedValue(null);
+      (prisma.notification.create as any).mockImplementation(({ data }: any) =>
+        Promise.resolve({ id: data.kind, ...data }),
+      );
 
       const result = await SessionService.completeMockPayment(1, 101, 'upi');
 
@@ -677,6 +683,18 @@ describe('SessionService', () => {
       });
       expect(result.postMeet.paymentCompleted).toBe(true);
       expect(result.postMeet.paymentUpiId).toBeNull();
+      expect(prisma.notification.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: 1,
+          kind: 'payment_sent',
+        }),
+      });
+      expect(prisma.notification.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: 2,
+          kind: 'payment_received',
+        }),
+      });
     });
   });
 });
