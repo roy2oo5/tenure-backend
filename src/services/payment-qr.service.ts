@@ -5,8 +5,13 @@ import { validatePaymentQrImage } from '../utils/payment-qr';
 import { UploadService } from './upload.service';
 
 export class PaymentQrService {
-  public static async save(userId: number, file: Express.Multer.File, sourcePackage: unknown) {
-    const validated = validatePaymentQrImage(file.buffer, sourcePackage);
+  public static async save(
+    userId: number,
+    file: Express.Multer.File,
+    sourcePackage: unknown,
+    clientDetectedPayload?: unknown,
+  ) {
+    const validated = validatePaymentQrImage(file.buffer, sourcePackage, clientDetectedPayload);
     const normalizedFile: Express.Multer.File = {
       ...file,
       originalname: `payment-qr.${validated.extension}`,

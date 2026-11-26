@@ -46,6 +46,32 @@ describe('payment QR validation', () => {
     expect(validatePaymentQrImage(paymentQr(), GOOGLE_PAY_PACKAGE).sourceApp).toBe('google_pay');
   });
 
+  it('accepts a valid UPI payload detected on-device from a branded poster', () => {
+    const posterWithoutServerDecodableQr = new PNG({ width: 40, height: 40 });
+    posterWithoutServerDecodableQr.data.fill(255);
+
+    const result = validatePaymentQrImage(
+      PNG.sync.write(posterWithoutServerDecodableQr),
+      PHONEPE_PACKAGE,
+      'upi://pay?pa=vikas%40upi&pn=Vikas',
+    );
+
+    expect(result.payload).toBe('upi://pay?pa=vikas%40upi&pn=Vikas');
+  });
+
+  it('rejects a non-UPI payload reported by the on-device detector', () => {
+    const imageWithoutQr = new PNG({ width: 40, height: 40 });
+    imageWithoutQr.data.fill(255);
+
+    expect(() =>
+      validatePaymentQrImage(
+        PNG.sync.write(imageWithoutQr),
+        PHONEPE_PACKAGE,
+        'https://example.com',
+      ),
+    ).toThrow('The image does not contain a valid, scannable UPI payment QR code.');
+  });
+
   it('rejects other source apps before accepting the image', () => {
     expect(() => validatePaymentQrImage(paymentQr(), 'com.whatsapp')).toThrow(
       'Please share the payment QR directly from PhonePe or Google Pay.',

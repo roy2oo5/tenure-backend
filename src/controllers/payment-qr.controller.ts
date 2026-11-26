@@ -17,7 +17,12 @@ export class PaymentQrController {
     try {
       if (!req.user) return next(new AppError('You are not authenticated.', 401));
       if (!req.file?.buffer) return next(new AppError('A payment QR image is required.', 400));
-      const qr = await PaymentQrService.save(req.user.id, req.file, req.body.sourcePackage);
+      const qr = await PaymentQrService.save(
+        req.user.id,
+        req.file,
+        req.body.sourcePackage,
+        req.body.decodedPayload,
+      );
       res.status(201).json({ status: 'success', data: { qr } });
     } catch (error) {
       next(error);

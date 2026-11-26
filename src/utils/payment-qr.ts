@@ -16,6 +16,7 @@ export const GOOGLE_PAY_PACKAGE = 'com.google.android.apps.nbu.paisa.user';
 export function validatePaymentQrImage(
   buffer: Buffer,
   sourcePackage: unknown,
+  clientDetectedPayload?: unknown,
 ): {
   sourceApp: 'phonepe' | 'google_pay';
   payload: string;
@@ -77,13 +78,27 @@ export function validatePaymentQrImage(
     hints.set(DecodeHintType.TRY_HARDER, true);
     const reader = new MultiFormatReader();
     reader.setHints(hints);
-    const payload = reader.decode(bitmap).getText().trim();
-    const uri = new URL(payload);
-    if (uri.protocol !== 'upi:' || uri.hostname !== 'pay' || !uri.searchParams.get('pa')) {
-      throw new Error('Not a UPI payment QR');
-    }
+    const payload = validateUpiPaymentPayload(reader.decode(bitmap).getText());
     return { sourceApp, payload, extension };
   } catch {
-    throw new AppError('The image does not contain a valid, scannable UPI payment QR code.', 400);
+    // Branded payment posters can contain a small, logo-covered QR that ZXing
+    // cannot locate in the full image. The app scans it with ML Kit and sends
+    // the decoded value; validate that value again before saving anything.
+    try {
+      const payload = validateUpiPaymentPayload(clientDetectedPayload);
+      return { sourceApp, payload, extension };
+    } catch {
+      throw new AppError('The image does not contain a valid, scannable UPI payment QR code.', 400);
+    }
   }
+}
+
+function validateUpiPaymentPayload(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('Invalid QR payload');
+  const payload = value.trim();
+  const uri = new URL(payload);
+  if (uri.protocol !== 'upi:' || uri.hostname !== 'pay' || !uri.searchParams.get('pa')?.trim()) {
+    throw new Error('Not a UPI payment QR');
+  }
+  return payload;
 }
