@@ -2085,6 +2085,68 @@ describe('RequestService', () => {
       expect(prisma.notification.create).toHaveBeenCalledTimes(1);
     });
 
+    it('allows a confirmed support to be cancelled after its scheduled time if it has not started', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T10:30:00.000Z'));
+
+      const mockRequest = {
+        id: 101,
+        senderId: 1,
+        receiverId: 2,
+        categoryId: 'study',
+        categoryLabel: 'Study Partner',
+        meetLocation: 'Library',
+        fromDateTime: new Date('2027-06-20T10:00:00.000Z'),
+        toDateTime: new Date('2027-06-20T12:00:00.000Z'),
+        timezoneOffsetMinutes: 0,
+        instantBooking: false,
+        message: 'Let us study together',
+        bookingFor: 'self',
+        beneficiaryName: null,
+        beneficiaryPhone: null,
+        beneficiaryRelation: null,
+        beneficiaryNote: null,
+        status: RequestStatus.CONFIRMED,
+        quotedHourlyRate: 80,
+        session: null,
+        receiver: {
+          id: 2,
+          name: 'Receiver name',
+          tenureId: 'TN222',
+          profile: {
+            fullName: 'Receiver Profile',
+            profilePhoto: '',
+            gallery: [],
+            hourlyRate: 80,
+            categoryRates: null,
+          },
+        },
+      };
+      const mockUpdated = {
+        ...mockRequest,
+        status: RequestStatus.CANCELLED,
+        cancellationFee: 0,
+        cancellationFeeReason: 'Plans changed',
+        cancelledAt: new Date('2027-06-20T10:30:00.000Z'),
+        cancelledById: 1,
+        createdAt: new Date('2027-06-20T08:00:00.000Z'),
+        sender: {
+          id: 1,
+          name: 'Sender name',
+          tenureId: 'TN111',
+          profile: { fullName: 'Sender Profile', profilePhoto: '', gender: 'man' },
+        },
+      };
+
+      (prisma.request.findUnique as any).mockResolvedValue(mockRequest);
+      (prisma.request.update as any).mockResolvedValue(mockUpdated);
+      (prisma.notification.create as any).mockResolvedValue({ id: 501 });
+
+      await expect(
+        RequestService.updateRequestStatus(1, 101, 'cancelled', 'Plans changed'),
+      ).resolves.toMatchObject({ status: 'cancelled' });
+    });
+
     it('should block request cancellation after the session has started', async () => {
       const mockRequest = {
         id: 101,

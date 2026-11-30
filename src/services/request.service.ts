@@ -1901,13 +1901,6 @@ export class RequestService {
       if (request.status === RequestStatus.CONFIRMED && !cancellationReason?.trim()) {
         throw new AppError('A cancellation reason is required for a confirmed meet', 400);
       }
-      if (
-        request.status === RequestStatus.CONFIRMED &&
-        !request.instantBooking &&
-        request.fromDateTime <= new Date()
-      ) {
-        throw new AppError('A confirmed support cannot be cancelled after its scheduled time', 400);
-      }
     } else {
       if (status === 'declined') {
         const receiverDecliningPending =

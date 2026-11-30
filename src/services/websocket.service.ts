@@ -45,6 +45,16 @@ export async function notifyNearbySupportersChanged(loggedInUserId: number): Pro
   }
 }
 
+export function notifyProfilePrivacyChanged(userId: number): void {
+  for (const recipientId of globalConnections.keys()) {
+    if (recipientId === userId) continue;
+    sendGlobalToUser(recipientId, {
+      event: 'profile_privacy_changed',
+      userId,
+    });
+  }
+}
+
 export function disconnectUserForNewLogin(userId: number): void {
   const sockets = new Set<WebSocket>([
     ...(connections.get(userId) ?? []),

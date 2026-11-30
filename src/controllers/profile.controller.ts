@@ -3,7 +3,10 @@ import { ProfileService } from '../services/profile.service';
 import { AppError } from '../utils/app-error';
 import { prisma } from '../config/database';
 import { processAadhaarCredentialZip } from '../utils/aadhaar-credential';
-import { notifyNearbySupportersChanged } from '../services/websocket.service';
+import {
+  notifyNearbySupportersChanged,
+  notifyProfilePrivacyChanged,
+} from '../services/websocket.service';
 import { ratingsForProfile } from '../services/profile-rating.service';
 import { enforceAgeRestriction } from '../utils/age-restriction';
 import {
@@ -76,6 +79,7 @@ export class ProfileController {
       if (!req.user) return next(new AppError('You are not authenticated.', 401));
       const profile = await ProfileService.updatePrivacySettings(req.user.id, req.body);
       await notifyNearbySupportersChanged(req.user.id);
+      notifyProfilePrivacyChanged(req.user.id);
       res.status(200).json({ status: 'success', data: { profile } });
     } catch (error) {
       next(error);

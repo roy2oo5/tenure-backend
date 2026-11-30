@@ -20,6 +20,7 @@ vi.mock('@/config/database', () => ({
 
 vi.mock('@/services/websocket.service', () => ({
   notifyNearbySupportersChanged: vi.fn(),
+  notifyProfilePrivacyChanged: vi.fn(),
 }));
 
 function response() {
