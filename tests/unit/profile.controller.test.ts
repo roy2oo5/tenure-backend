@@ -12,6 +12,7 @@ vi.mock('@/config/database', () => ({
       update: vi.fn(),
     },
     profile: {
+      findUnique: vi.fn(),
       update: vi.fn(),
     },
     $transaction: vi.fn(),
@@ -103,6 +104,51 @@ describe('ProfileController official identity-document sources', () => {
       message: 'Please share ZIP files directly from the Aadhaar app.',
       statusCode: 400,
     });
+  });
+
+  it('returns verified details when an Aadhaar credential was already processed', async () => {
+    const zip = new AdmZip();
+    zip.addFile('credential.txt', Buffer.from('signed credential'));
+    vi.mocked(prisma.profile.findUnique).mockResolvedValue({
+      aadhaarVerified: true,
+      aadhaarMasked: 'XXXX XXXX 1234',
+      aadhaarName: 'Test User',
+      aadhaarAddress: 'Test address',
+      aadhaarVerificationMethod: 'madhaar',
+      dob: new Date('1990-01-02T00:00:00.000Z'),
+      gender: 'Female',
+    } as never);
+    const req = {
+      user: { id: 7 },
+      body: { sourcePackage: 'in.gov.uidai.pehchaan' },
+      files: {
+        credential: [{ buffer: zip.toBuffer() }],
+      },
+    } as unknown as Request;
+    const res = response();
+    const next = vi.fn();
+
+    await ProfileController.verifySharedAadhaarCredential(
+      req,
+      res,
+      next as unknown as NextFunction,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          alreadyVerified: true,
+          profile: expect.objectContaining({
+            aadhaarName: 'Test User',
+            aadhaarAddress: 'Test address',
+            dob: new Date('1990-01-02T00:00:00.000Z'),
+            gender: 'Female',
+          }),
+        }),
+      }),
+    );
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('rejects a DigiLocker image uploaded from another app', async () => {

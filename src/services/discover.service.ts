@@ -50,6 +50,7 @@ export type DiscoverMateResult = {
   languages: string[];
   vehicles: string[];
   canRideBike: boolean | null;
+  willingRequesterBike: boolean | null;
   canDriveCar: boolean | null;
   about: string | null;
   professions: string[];
@@ -527,6 +528,7 @@ function toDiscoverMate(
     languages: profile.languages ?? [],
     vehicles: profile.vehicles ?? [],
     canRideBike: profile.canRideBike,
+    willingRequesterBike: profile.willingRequesterBike,
     canDriveCar: profile.canDriveCar,
     about: profile.about,
     professions: profile.professions ?? [],

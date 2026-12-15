@@ -161,6 +161,9 @@ describe('DiscoverService', () => {
       hourlyRate: 100,
       categoryRates: {},
       languages: ['English'],
+      vehicles: ['bike', 'scooter'],
+      canRideBike: true,
+      willingRequesterBike: false,
       gallery: [],
       instantAvailable: false,
       instantCategories: [],
@@ -185,6 +188,9 @@ describe('DiscoverService', () => {
     expect(result.latitude).toBeNull();
     expect(result.longitude).toBeNull();
     expect(result.showGenderWiseRatings).toBe(false);
+    expect(result.vehicles).toEqual(['bike', 'scooter']);
+    expect(result.canRideBike).toBe(true);
+    expect(result.willingRequesterBike).toBe(false);
     expect(result.ratingByGender).toEqual({
       all: null,
       male: null,

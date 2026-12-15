@@ -276,7 +276,7 @@ describe('RequestService', () => {
       });
     });
 
-    it('dispatches only to Ready Now supporters within 50 km', async () => {
+    it('dispatches to available supporters within the selected radius', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([
         {
           userId: 2,
@@ -303,11 +303,49 @@ describe('RequestService', () => {
           expect.objectContaining({
             receiverId: 2,
             quotedHourlyRate: 400,
-            instantBooking: true,
+            instantBooking: false,
             toDateTime: null,
             status: RequestStatus.PENDING,
           }),
         ],
+      });
+    });
+
+    it('matches supporters whose availability covers the requested duration', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-18T10:00:00.000Z'));
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+          availableDays: ['FRI'],
+          availableTimeRange: '9:00 AM - 11:00 AM',
+        },
+        {
+          userId: 3,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+          availableDays: ['FRI'],
+          availableTimeRange: '10:30 AM - 5:00 PM',
+        },
+      ]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        timezoneOffsetMinutes: 0,
+      });
+
+      expect(result.supporterCount).toBe(1);
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ receiverId: 2, instantBooking: false })],
       });
     });
 
@@ -392,7 +430,7 @@ describe('RequestService', () => {
       });
     });
 
-    it('creates a scheduled Quick Pick with the same matching flow', async () => {
+    it('creates only normal Quick Pick requests', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2027-06-20T10:00:00.000Z'));
       (prisma.profile.findMany as any).mockResolvedValue([
@@ -403,33 +441,43 @@ describe('RequestService', () => {
           categories: ['Support Based on Request'],
         },
       ]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
       (prisma.request.findMany as any)
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
-      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
 
       const result = await RequestService.createQuickPick(1, {
         ...input,
         responseTime: 30,
-        scheduledStartAt: '2027-06-21T12:00:00.000Z',
       });
 
-      const scheduledStart = new Date('2027-06-21T12:00:00.000Z');
-      const scheduledEnd = new Date('2027-06-21T13:00:00.000Z');
-      const responseDeadline = new Date('2027-06-20T10:30:00.000Z');
-      expect(result.responseDeadlineAt).toBe(responseDeadline.toISOString());
+      expect(result.supporterCount).toBe(1);
       expect(prisma.request.createMany).toHaveBeenCalledWith({
         data: [
           expect.objectContaining({
             receiverId: 2,
-            fromDateTime: scheduledStart,
-            toDateTime: scheduledEnd,
             instantBooking: false,
-            responseDeadlineAt: responseDeadline,
           }),
         ],
       });
+    });
+
+    it('does not report success when the database inserts no Quick Pick requests', async () => {
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+        },
+      ]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 0 });
+
+      await expect(RequestService.createQuickPick(1, input)).rejects.toThrow(
+        'Quick Support requests could not be saved. Please try again.',
+      );
+      expect(prisma.request.findMany).toHaveBeenCalledTimes(2);
     });
 
     it('dispatches only to supporters within a selected 10 km radius', async () => {
@@ -1154,7 +1202,7 @@ describe('RequestService', () => {
       expect(result.responseDeadlineAt).toBe(responseDeadlineAt.toISOString());
     });
 
-    it('should not apply a response timer to scheduled requests', async () => {
+    it('should reject scheduled request creation', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2027-06-20T08:00:00.000Z'));
 
@@ -1172,27 +1220,8 @@ describe('RequestService', () => {
           availableTimeRange: null,
         },
       };
-      const mockRequest = {
-        id: 103,
-        senderId: 1,
-        receiverId: 2,
-        categoryId: 'hospital',
-        categoryLabel: 'Hospital support',
-        meetLocation: 'Clinic',
-        fromDateTime: new Date('2027-06-20T10:00:00.000Z'),
-        toDateTime: new Date('2027-06-20T11:00:00.000Z'),
-        instantBooking: false,
-        responseDeadlineAt: null,
-        message: 'Scheduled request',
-        status: RequestStatus.PENDING,
-        createdAt: new Date('2027-06-20T08:00:00.000Z'),
-        updatedAt: new Date('2027-06-20T08:00:00.000Z'),
-      };
-
       (prisma.user.findUnique as any).mockResolvedValue(mockReceiver);
-      (prisma.request.create as any).mockResolvedValue(mockRequest);
-
-      const result = await RequestService.createRequest(1, {
+      await expect(RequestService.createRequest(1, {
         receiverId: 2,
         categoryId: 'hospital',
         categoryLabel: 'Hospital support',
@@ -1202,16 +1231,9 @@ describe('RequestService', () => {
         instantBooking: false,
         responseTime: 10,
         message: 'Scheduled request',
-      });
+      })).rejects.toThrow('Scheduled requests are not available');
 
-      expect(prisma.request.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          instantBooking: false,
-          responseDeadlineAt: null,
-        }),
-      });
-      expect(result.instantBooking).toBe(false);
-      expect(result.responseDeadlineAt).toBeNull();
+      expect(prisma.request.create).not.toHaveBeenCalled();
     });
 
     it('should reject scheduled requests less than 15 minutes from now', async () => {
@@ -1244,7 +1266,7 @@ describe('RequestService', () => {
           instantBooking: false,
           message: 'Too soon',
         }),
-      ).rejects.toThrow('Scheduled requests must start at least 15 minutes from now');
+      ).rejects.toThrow('Scheduled requests are not available');
 
       expect(prisma.request.create).not.toHaveBeenCalled();
     });

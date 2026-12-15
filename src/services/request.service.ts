@@ -57,7 +57,6 @@ export type QuickPickInput = {
   hourlyRate: number;
   durationMinutes: number | null;
   responseTime: number;
-  scheduledStartAt?: string | null;
   radiusKm?: number;
   timezoneOffsetMinutes: number;
   bookingFor?: 'self' | 'someone_else';
@@ -225,7 +224,6 @@ export type MappedRequest = {
   quickChatSuggestions: string[];
 };
 
-const SCHEDULED_REQUEST_LEAD_TIME_MS = 15 * 60 * 1000;
 const ACTIVE_REQUEST_STATUSES = [
   RequestStatus.PENDING,
   RequestStatus.ACCEPTED_BY_RECEIVER,
@@ -243,12 +241,6 @@ function localDayBounds(date: Date, timezoneOffsetMinutes = 0): { start: Date; e
     Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - offsetMs,
   );
   return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
-}
-
-function isToday(date: Date, timezoneOffsetMinutes = 0): boolean {
-  const target = localDayBounds(date, timezoneOffsetMinutes);
-  const now = localDayBounds(new Date(), timezoneOffsetMinutes);
-  return target.start.getTime() === now.start.getTime();
 }
 
 const activeSessionFilter = {
@@ -823,20 +815,6 @@ const localDateParts = (date: Date, timezoneOffsetMinutes: number) => {
   };
 };
 
-const minimumScheduledStart = (): Date => {
-  const now = new Date();
-  const flooredToMinute = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    now.getHours(),
-    now.getMinutes(),
-    0,
-    0,
-  );
-  return new Date(flooredToMinute.getTime() + SCHEDULED_REQUEST_LEAD_TIME_MS);
-};
-
 const requestFitsAvailability = (
   profile:
     | Pick<Profile, 'availableDays' | 'availableTimeRange' | 'weeklyAvailability'>
@@ -928,15 +906,8 @@ export class RequestService {
 
   public static async createQuickPick(senderId: number, input: QuickPickInput) {
     const now = new Date();
-    const scheduledStart = input.scheduledStartAt ? new Date(input.scheduledStartAt) : null;
-    if (
-      scheduledStart &&
-      (!Number.isFinite(scheduledStart.getTime()) || scheduledStart < minimumScheduledStart())
-    ) {
-      throw new AppError('Scheduled support must start at least 15 minutes from now', 400);
-    }
-    const requestStart = scheduledStart ?? now;
-    const instantBooking = scheduledStart == null;
+    const requestStart = now;
+    const instantBooking = false;
     const requestEnd =
       input.durationMinutes == null
         ? null
@@ -976,9 +947,6 @@ export class RequestService {
     const profiles = await prisma.profile.findMany({
       where: {
         userId: { notIn: [senderId, ...blockedIds] },
-        instantAvailable: true,
-        readyNowEnabled: true,
-        instantAvailableUntil: { gt: now },
         isMinor: false,
         user: { isActive: true },
       },
@@ -1000,13 +968,7 @@ export class RequestService {
         (profile) =>
           profileAcceptsSupportBasedRequests(profile.categories) &&
           matchesQuickPickFilters(profile, input, now) &&
-          (instantBooking ||
-            requestFitsAvailability(
-              profile,
-              requestStart,
-              requestEnd,
-              input.timezoneOffsetMinutes,
-            )) &&
+          requestFitsAvailability(profile, requestStart, requestEnd, input.timezoneOffsetMinutes) &&
           profile.latitude != null &&
           profile.longitude != null &&
           distanceBetweenKm(input.latitude, input.longitude, profile.latitude, profile.longitude) <=
@@ -1042,7 +1004,7 @@ export class RequestService {
       scheduledMeetings.flatMap((meeting) => [meeting.senderId, meeting.receiverId]),
     );
     if (bookingFor === 'self' && bookedIds.has(senderId)) {
-      throw new AppError('Ready Now is unavailable on a date with a scheduled meet', 409);
+      throw new AppError('You already have confirmed support on the selected date', 409);
     }
 
     const existing = nearbyIds.length
@@ -1117,7 +1079,7 @@ export class RequestService {
           );
         }
       }
-      await tx.request.createMany({
+      const inserted = await tx.request.createMany({
         data: eligibleIds.map((receiverId) => ({
           senderId,
           receiverId,
@@ -1152,12 +1114,18 @@ export class RequestService {
           status: RequestStatus.PENDING,
         })),
       });
+      if (inserted.count !== eligibleIds.length) {
+        throw new AppError('Quick Support requests could not be saved. Please try again.', 503);
+      }
     });
     scheduleReadyNowExpiration(responseDeadlineAt);
     const created = await prisma.request.findMany({
       where: { quickPickGroupId: groupId },
       select: { id: true, receiverId: true },
     });
+    if (!created.length) {
+      throw new AppError('Quick Support requests could not be saved. Please try again.', 503);
+    }
     for (const request of created) {
       sendGlobalToUser(request.receiverId, { event: 'request_created', requestId: request.id });
       void NotificationService.createNotification(
@@ -1452,6 +1420,14 @@ export class RequestService {
     await RequestService.expireStaleRequestsForUsers(senderId, data.receiverId);
 
     const instantBooking = Boolean(data.instantBooking);
+    const now = new Date();
+    if (
+      !instantBooking &&
+      (data.fromDateTime.getTime() > now.getTime() + 60_000 ||
+        data.fromDateTime.getTime() < now.getTime() - 5 * 60_000)
+    ) {
+      throw new AppError('Scheduled requests are not available', 400);
+    }
     const timezoneOffsetMinutes = data.timezoneOffsetMinutes ?? 0;
     const selectedDay = localDayBounds(data.fromDateTime, timezoneOffsetMinutes);
 
@@ -1537,23 +1513,6 @@ export class RequestService {
       hasMeetOnDate(receiverMeetings, data.fromDateTime, timezoneOffsetMinutes)
     ) {
       throw new AppError('Ready Now is unavailable on a date with a scheduled meet', 409);
-    }
-
-    if (!instantBooking && isToday(data.fromDateTime, timezoneOffsetMinutes)) {
-      const senderProfile = await prisma.profile.findUnique({ where: { userId: senderId } });
-      if (senderProfile?.readyNowEnabled) {
-        throw new AppError('Turn off Ready Now before creating a scheduled request for today', 409);
-      }
-      if (receiver.profile?.readyNowEnabled) {
-        throw new AppError(
-          'This user is Ready Now and cannot receive a scheduled request today',
-          409,
-        );
-      }
-    }
-
-    if (!instantBooking && data.fromDateTime < minimumScheduledStart()) {
-      throw new AppError('Scheduled requests must start at least 15 minutes from now', 400);
     }
 
     if (

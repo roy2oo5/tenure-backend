@@ -285,6 +285,48 @@ describe('ProfileService', () => {
       expect(result).toEqual(mockResponse);
     });
 
+    it('keeps two-wheeler preferences for profiles with only a Scooty', async () => {
+      const mockProfileData = {
+        profilePhoto: null,
+        fullName: 'Scooty User',
+        dob: new Date('1995-12-15'),
+        gender: 'female',
+        country: 'India',
+        state: 'Karnataka',
+        district: 'Bangalore',
+        pinCode: '560001',
+        languages: ['English'],
+        categories: ['Travel Mate'],
+        vehicles: ['scooter'],
+        canRideBike: true,
+        willingRequesterBike: false,
+      };
+
+      (prisma.user.findUnique as any).mockResolvedValue({ id: 123, tenureId: 'AB123' });
+      (prisma.profile.findUnique as any).mockResolvedValue(null);
+      (prisma.profile.upsert as any).mockResolvedValue({
+        ...mockProfileData,
+        userId: 123,
+      });
+
+      await ProfileService.upsertProfile(123, mockProfileData);
+
+      expect(prisma.profile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({
+            vehicles: ['scooter'],
+            canRideBike: true,
+            willingRequesterBike: false,
+          }),
+          create: expect.objectContaining({
+            vehicles: ['scooter'],
+            canRideBike: true,
+            willingRequesterBike: false,
+          }),
+        }),
+      );
+    });
+
     it('should store category rates only for selected categories', async () => {
       const mockProfileData = {
         profilePhoto: 'https://example.com/photo.jpg',

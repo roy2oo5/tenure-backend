@@ -299,6 +299,9 @@ export class ProfileService {
       !data.availableDays?.length &&
       (!data.weeklyAvailability || Object.keys(data.weeklyAvailability).length === 0);
     const useDefaultAvailability = isNewProfile && incomingAvailabilityIsEmpty;
+    const hasTwoWheeler = (data.vehicles ?? []).some((vehicle) =>
+      ['bike', 'scooter', 'scooty'].includes(vehicle.trim().toLowerCase()),
+    );
 
     const formattedData = {
       profilePhoto: data.profilePhoto ?? null,
@@ -329,10 +332,8 @@ export class ProfileService {
       qualification: data.qualification?.trim() || null,
       bloodGroup: data.bloodGroup?.trim() || null,
       vehicles: data.vehicles ?? [],
-      canRideBike: data.vehicles?.includes('bike') ? (data.canRideBike ?? null) : null,
-      willingRequesterBike: data.vehicles?.includes('bike')
-        ? (data.willingRequesterBike ?? null)
-        : null,
+      canRideBike: hasTwoWheeler ? (data.canRideBike ?? null) : null,
+      willingRequesterBike: hasTwoWheeler ? (data.willingRequesterBike ?? null) : null,
       canDriveCar: data.vehicles?.includes('car') ? (data.canDriveCar ?? null) : null,
       willingRequesterCar: data.vehicles?.includes('car')
         ? (data.willingRequesterCar ?? null)

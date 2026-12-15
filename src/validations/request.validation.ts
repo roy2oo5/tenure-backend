@@ -148,7 +148,7 @@ export const createQuickPickSchema = z.object({
         .optional()
         .default([]),
       offeredRequesterVehicleType: z.enum(['two_wheeler', 'four_wheeler']).optional().nullable(),
-      category: z.string().trim().min(1).max(100),
+      category: z.string().trim().min(1).max(150),
       meetLocation: z.string().trim().min(1).max(300),
       latitude: z.number().min(-90).max(90),
       longitude: z.number().min(-180).max(180),
@@ -164,11 +164,10 @@ export const createQuickPickSchema = z.object({
         .number()
         .int()
         .refine((value) => [1, 2, 3, 4, 5, 8, 10, 12, 15, 20, 30, 60, 120, 180].includes(value)),
-      scheduledStartAt: z.string().datetime().optional().nullable(),
       radiusKm: z
         .number()
         .int()
-        .refine((value) => value >= 10 && value <= 100 && value % 10 === 0)
+        .refine((value) => value >= 5 && value <= 100 && value % 5 === 0)
         .default(50),
       gender: z.enum(['male', 'female', 'other']).optional(),
       minimumAge: z.number().int().min(18).max(120).optional(),
@@ -176,6 +175,7 @@ export const createQuickPickSchema = z.object({
       languages: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
       timezoneOffsetMinutes: z.number().int().min(-840).max(840),
     })
+    .strict()
     .superRefine((body, ctx) => {
       if (
         body.minimumAge !== undefined &&

@@ -33,6 +33,14 @@ const globalSocketIds = new Map<number, Set<string>>();
 const socketIds = new WeakMap<WebSocket, string>();
 const activeCallsByUser = new Map<number, number>();
 
+function publishUserPresence(userId: number, isOnline: boolean): void {
+  sendGlobalToAll({
+    event: isOnline ? 'user_online' : 'user_offline',
+    userId,
+    isOnline,
+  });
+}
+
 export async function notifyNearbySupportersChanged(loggedInUserId: number): Promise<void> {
   const recipientIds = [...globalConnections.keys()].filter((id) => id !== loggedInUserId);
   if (!recipientIds.length) return;
@@ -56,6 +64,9 @@ export function notifyProfilePrivacyChanged(userId: number): void {
 }
 
 export function disconnectUserForNewLogin(userId: number): void {
+  if (globalConnections.has(userId)) {
+    publishUserPresence(userId, false);
+  }
   const sockets = new Set<WebSocket>([
     ...(connections.get(userId) ?? []),
     ...(globalConnections.get(userId) ?? []),
@@ -68,6 +79,7 @@ export function disconnectUserForNewLogin(userId: number): void {
   }
   connections.delete(userId);
   globalConnections.delete(userId);
+  globalSocketIds.delete(userId);
 }
 
 export function initWebSocket(server: HttpServer) {
@@ -173,7 +185,10 @@ export function initWebSocket(server: HttpServer) {
         return;
       }
 
+      if (ws.readyState !== WebSocket.OPEN) return;
+
       if (pathname === '/ws' || pathname === '/ws/') {
+        const wasOnline = (globalConnections.get(userId)?.size ?? 0) > 0;
         // Register global connection
         if (!globalConnections.has(userId)) {
           globalConnections.set(userId, new Set<WebSocket>());
@@ -184,9 +199,24 @@ export function initWebSocket(server: HttpServer) {
         if (!globalSocketIds.has(userId)) globalSocketIds.set(userId, new Set<string>());
         globalSocketIds.get(userId)!.add(socketId);
         logger.info(`WebSocket global client connected: user=${userId}`);
+        ws.send(
+          JSON.stringify({
+            event: 'presence_snapshot',
+            onlineUserIds: [...globalConnections.keys()],
+          }),
+        );
+        if (!wasOnline) publishUserPresence(userId, true);
         notifyNearbySupportersChanged(userId).catch((error) =>
           logger.error(`Could not notify nearby supporters after login: ${error}`),
         );
+
+        let lastHeartbeatAt = Date.now();
+        const heartbeatTimeout = setInterval(() => {
+          if (Date.now() - lastHeartbeatAt > 55_000) {
+            ws.terminate();
+          }
+        }, 15_000);
+        heartbeatTimeout.unref();
 
         ws.on('message', async (messageData: string) => {
           try {
@@ -194,6 +224,7 @@ export function initWebSocket(server: HttpServer) {
             if (!data) return;
 
             if (data.type === 'ping') {
+              lastHeartbeatAt = Date.now();
               ws.send(JSON.stringify({ type: 'pong' }));
               return;
             }
@@ -222,12 +253,17 @@ export function initWebSocket(server: HttpServer) {
         });
 
         ws.on('close', () => {
+          clearInterval(heartbeatTimeout);
+          const id = socketIds.get(ws);
+          if (id) {
+            const ids = globalSocketIds.get(userId);
+            ids?.delete(id);
+            if (ids?.size === 0) globalSocketIds.delete(userId);
+          }
           const userSockets = globalConnections.get(userId);
-          if (userSockets) {
-            userSockets.delete(ws);
-            if (userSockets.size === 0) {
-              globalConnections.delete(userId);
-            }
+          if (userSockets?.delete(ws) && userSockets.size === 0) {
+            globalConnections.delete(userId);
+            publishUserPresence(userId, false);
           }
           logger.info(`WebSocket global client disconnected: user=${userId}`);
         });
@@ -347,13 +383,6 @@ export function initWebSocket(server: HttpServer) {
             }
             return;
           }
-          const id = socketIds.get(ws);
-          if (id) {
-            const ids = globalSocketIds.get(userId);
-            ids?.delete(id);
-            if (ids?.size === 0) globalSocketIds.delete(userId);
-          }
-
           if (data.event === 'msg_acknowledged') {
             await RealtimeMessageService.handleMessageAck(userId, data as MessageAckInput);
             return;

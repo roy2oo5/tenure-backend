@@ -12,6 +12,8 @@ const requestBody = {
   meetLocation: 'Meeting point',
   fromDateTime: '2026-10-02T10:00:00.000Z',
   toDateTime: '2026-10-02T11:00:00.000Z',
+  instantBooking: true,
+  responseTime: 5,
   readyToPayTip: true,
 };
 
@@ -96,16 +98,34 @@ describe('Quick Pick radius', () => {
     expect(parsed.body.radiusKm).toBe(50);
   });
 
-  it.each([10, 20, 30, 40, 50, 60, 70, 80, 90, 100])('accepts %i km', (radiusKm) => {
+  it.each([5, 10, 15, 20, 25, 30, 50, 100])('accepts %i km', (radiusKm) => {
     expect(createQuickPickSchema.safeParse({ body: { ...quickPickBody, radiusKm } }).success).toBe(
       true,
     );
   });
 
-  it.each([0, 15, 101, 50.5])('rejects %s km', (radiusKm) => {
+  it.each([0, 101, 50.5])('rejects %s km', (radiusKm) => {
     expect(createQuickPickSchema.safeParse({ body: { ...quickPickBody, radiusKm } }).success).toBe(
       false,
     );
+  });
+});
+
+describe('Quick Pick category length', () => {
+  it('accepts the full custom support type length available in the app', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, category: 'a'.repeat(150) },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects categories longer than the app allows', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, category: 'a'.repeat(151) },
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -127,12 +147,12 @@ describe('Quick Pick response time', () => {
 });
 
 describe('scheduled Quick Pick', () => {
-  it('accepts an optional ISO scheduled start', () => {
+  it('rejects a scheduled start', () => {
     expect(
       createQuickPickSchema.safeParse({
         body: { ...quickPickBody, scheduledStartAt: '2027-06-21T10:00:00.000Z' },
       }).success,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('rejects a malformed scheduled start', () => {
