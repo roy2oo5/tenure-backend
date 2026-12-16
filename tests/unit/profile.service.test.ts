@@ -484,7 +484,7 @@ describe('ProfileService', () => {
       const existing = {
         id: 2001,
         userId: 123,
-        fullName: 'Vikas',
+        fullName: 'Previous name',
         dob: new Date('2000-01-01T00:00:00.000Z'),
         gender: 'Female',
         aadhaarVerified: false,
@@ -517,13 +517,14 @@ describe('ProfileService', () => {
           aadhaarName: 'Vikas',
           aadhaarAddress: null,
           aadhaarVerificationMethod: 'digilocker',
+          fullName: 'Vikas',
           dob: new Date('1999-01-27T00:00:00.000Z'),
           gender: 'Male',
         },
       });
       expect(result.details.verified).toBe(true);
       expect(result.profile.aadhaarVerified).toBe(true);
-      expect(result.updatedFields).toEqual(['dob', 'gender']);
+      expect(result.updatedFields).toEqual(['fullName', 'dob', 'gender']);
     });
   });
 });

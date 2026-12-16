@@ -576,6 +576,8 @@ export class ProfileService {
     const dobChanged = !existing.dob || existing.dob.getTime() !== parsedDob.getTime();
     const genderChanged =
       normalizedAadhaarGender(existing.gender) !== normalizedAadhaarGender(verifiedGender);
+    const nameChanged =
+      (existing.fullName ?? '').trim() !== aadhaarName;
     const details: Prisma.JsonObject = {
       name: aadhaarName,
       dob: aadhaarDob,
@@ -595,6 +597,7 @@ export class ProfileService {
         aadhaarName,
         aadhaarAddress: input.address?.trim() || null,
         aadhaarVerificationMethod: 'digilocker',
+        ...(nameChanged ? { fullName: aadhaarName } : {}),
         ...(dobChanged ? { dob: parsedDob } : {}),
         ...(genderChanged ? { gender: verifiedGender } : {}),
       },
@@ -602,9 +605,11 @@ export class ProfileService {
     return {
       profile,
       details,
-      updatedFields: [dobChanged ? 'dob' : null, genderChanged ? 'gender' : null].filter(
-        (field): field is string => field !== null,
-      ),
+      updatedFields: [
+        nameChanged ? 'fullName' : null,
+        dobChanged ? 'dob' : null,
+        genderChanged ? 'gender' : null,
+      ].filter((field): field is string => field !== null),
       message: 'Aadhaar verified successfully using the DigiLocker image.',
     };
   }

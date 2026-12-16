@@ -823,9 +823,10 @@ const requestFitsAvailability = (
   from: Date,
   to?: Date | null,
   timezoneOffsetMinutes = 0,
+  requireConfiguredAvailability = false,
 ): boolean => {
   if (!profile) {
-    return true;
+    return !requireConfiguredAvailability;
   }
 
   const weekly =
@@ -847,9 +848,7 @@ const requestFitsAvailability = (
   const range = daySlot
     ? parseAvailabilityRange(`${String(daySlot.start)} - ${String(daySlot.end)}`)
     : parseAvailabilityRange(profile.availableTimeRange);
-  if (!days.length && !range) {
-    return true;
-  }
+  if (!days.length && !range) return !requireConfiguredAvailability;
 
   // Weekday is the first availability gate for recurring weekly schedules.
   if (days.length && !days.includes(dayKey)) {
@@ -866,9 +865,7 @@ const requestFitsAvailability = (
     return false;
   }
 
-  if (!range) {
-    return true;
-  }
+  if (!range) return !requireConfiguredAvailability;
 
   const start = fromLocal.minutes;
   const end = toLocal.minutes;
@@ -907,7 +904,7 @@ export class RequestService {
   public static async createQuickPick(senderId: number, input: QuickPickInput) {
     const now = new Date();
     const requestStart = now;
-    const instantBooking = false;
+    const instantBooking = true;
     const requestEnd =
       input.durationMinutes == null
         ? null
@@ -948,7 +945,18 @@ export class RequestService {
       where: {
         userId: { notIn: [senderId, ...blockedIds] },
         isMinor: false,
-        user: { isActive: true },
+        readyNowEnabled: true,
+        instantAvailable: true,
+        instantAvailableUntil: { gt: now },
+        user: {
+          isActive: true,
+          authSessions: {
+            some: {
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+          },
+        },
       },
       select: {
         userId: true,
@@ -958,9 +966,6 @@ export class RequestService {
         gender: true,
         dob: true,
         languages: true,
-        availableDays: true,
-        availableTimeRange: true,
-        weeklyAvailability: true,
       },
     });
     const nearbyIds = profiles
@@ -968,7 +973,6 @@ export class RequestService {
         (profile) =>
           profileAcceptsSupportBasedRequests(profile.categories) &&
           matchesQuickPickFilters(profile, input, now) &&
-          requestFitsAvailability(profile, requestStart, requestEnd, input.timezoneOffsetMinutes) &&
           profile.latitude != null &&
           profile.longitude != null &&
           distanceBetweenKm(input.latitude, input.longitude, profile.latitude, profile.longitude) <=
@@ -1423,10 +1427,9 @@ export class RequestService {
     const now = new Date();
     if (
       !instantBooking &&
-      (data.fromDateTime.getTime() > now.getTime() + 60_000 ||
-        data.fromDateTime.getTime() < now.getTime() - 5 * 60_000)
+      data.fromDateTime.getTime() < now.getTime() + 15 * 60_000
     ) {
-      throw new AppError('Scheduled requests are not available', 400);
+      throw new AppError('Scheduled requests must start at least 15 minutes from now', 400);
     }
     const timezoneOffsetMinutes = data.timezoneOffsetMinutes ?? 0;
     const selectedDay = localDayBounds(data.fromDateTime, timezoneOffsetMinutes);
@@ -1522,6 +1525,7 @@ export class RequestService {
         data.fromDateTime,
         data.toDateTime,
         data.timezoneOffsetMinutes,
+        true,
       )
     ) {
       throw new AppError('Please choose a meeting time within this companion availability', 400);

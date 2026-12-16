@@ -136,6 +136,8 @@ export class ProfileController {
           : claims.maskedAadhaar.trim();
       const dobChanged = !profile.dob || profile.dob.getTime() !== aadhaarDob.getTime();
       const genderChanged = normalizedGender(profile.gender) !== normalizedGender(claims.gender);
+      const nameChanged =
+        (profile.fullName ?? '').trim() !== claims.name.trim();
       const verifiedGender = (() => {
         const value = normalizedGender(claims.gender);
         if (value === 'male') return 'Male';
@@ -152,6 +154,7 @@ export class ProfileController {
             aadhaarName: claims.name.trim(),
             aadhaarAddress: claims.address,
             aadhaarVerificationMethod: 'madhaar',
+            ...(nameChanged ? { fullName: claims.name.trim() } : {}),
             ...(dobChanged ? { dob: aadhaarDob } : {}),
             ...(genderChanged ? { gender: verifiedGender } : {}),
           },
@@ -181,7 +184,11 @@ export class ProfileController {
             dob: updatedProfile.dob,
             gender: updatedProfile.gender,
           },
-          updatedFields: [dobChanged ? 'dob' : null, genderChanged ? 'gender' : null].filter(
+          updatedFields: [
+            nameChanged ? 'fullName' : null,
+            dobChanged ? 'dob' : null,
+            genderChanged ? 'gender' : null,
+          ].filter(
             (field): field is string => field !== null,
           ),
           nameChoice: null,
