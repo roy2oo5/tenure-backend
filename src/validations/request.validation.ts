@@ -142,6 +142,7 @@ export const createQuickPickSchema = z.object({
       readyToPayTravelCharges: z.boolean().optional().default(false),
       readyToPayTip: z.boolean().optional().default(false),
       extraSupportAmount: supportAmount.optional().nullable(),
+      offersRequesterVehicle: z.boolean().optional().default(false),
       neededMateVehicleTypes: z
         .array(z.enum(['two_wheeler', 'four_wheeler']))
         .max(2)
@@ -163,12 +164,12 @@ export const createQuickPickSchema = z.object({
       responseTime: z
         .number()
         .int()
-        .refine((value) => [1, 2, 3, 4, 5, 8, 10, 12, 15, 20, 30, 60, 120, 180].includes(value)),
+        .refine((value) => [1, 2, 3, 4, 5].includes(value)),
       radiusKm: z
         .number()
         .int()
-        .refine((value) => value >= 5 && value <= 100 && value % 5 === 0)
-        .default(50),
+        .refine((value) => value >= 5 && value <= 80 && value % 5 === 0)
+        .default(10),
       gender: z.enum(['male', 'female', 'other']).optional(),
       minimumAge: z.number().int().min(18).max(120).optional(),
       maximumAge: z.number().int().min(18).max(120).optional(),

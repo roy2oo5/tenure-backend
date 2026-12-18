@@ -5,10 +5,7 @@ import { NotificationService } from './notification.service';
 import { sendToUserForRequest, sendGlobalToAll, sendGlobalToUser } from './websocket.service';
 import { randomInt, randomUUID } from 'crypto';
 import { otpProximityForRequest } from '../utils/otp-proximity';
-import {
-  getCategoryMatchVariants,
-  profileAcceptsSupportBasedRequests,
-} from '../constants/mate-categories';
+import { getCategoryMatchVariants, profileMatchesCategory } from '../constants/mate-categories';
 import { deleteExpiredMessages } from './message-retention.service';
 import { RealtimeMessageService } from './realtime-message.service';
 import {
@@ -69,6 +66,7 @@ export type QuickPickInput = {
   readyToPayTip?: boolean;
   extraSupportAmount?: number | null;
   neededMateVehicleTypes?: Array<'two_wheeler' | 'four_wheeler'>;
+  offersRequesterVehicle?: boolean;
   offeredRequesterVehicleType?: 'two_wheeler' | 'four_wheeler' | null;
   gender?: 'male' | 'female' | 'other';
   minimumAge?: number;
@@ -909,7 +907,7 @@ export class RequestService {
       input.durationMinutes == null
         ? null
         : new Date(requestStart.getTime() + input.durationMinutes * 60_000);
-    const radiusKm = input.radiusKm ?? 50;
+    const radiusKm = input.radiusKm ?? 10;
     const { start, end } = localDayBounds(requestStart, input.timezoneOffsetMinutes);
     const bookingFor = input.bookingFor === 'someone_else' ? 'someone_else' : 'self';
     const beneficiaryName = normalizeOptionalText(input.beneficiaryName);
@@ -971,7 +969,7 @@ export class RequestService {
     const nearbyIds = profiles
       .filter(
         (profile) =>
-          profileAcceptsSupportBasedRequests(profile.categories) &&
+          profileMatchesCategory(profile.categories, input.category) &&
           matchesQuickPickFilters(profile, input, now) &&
           profile.latitude != null &&
           profile.longitude != null &&
@@ -1112,7 +1110,8 @@ export class RequestService {
           readyToPayTip: input.readyToPayTip ?? false,
           extraSupportAmount: input.readyToPayTip ? (input.extraSupportAmount ?? null) : null,
           needsMateVehicle: (input.neededMateVehicleTypes?.length ?? 0) > 0,
-          offersRequesterVehicle: input.offeredRequesterVehicleType != null,
+          offersRequesterVehicle:
+            input.offeredRequesterVehicleType != null || (input.offersRequesterVehicle ?? false),
           neededMateVehicleTypes: input.neededMateVehicleTypes ?? [],
           offeredRequesterVehicleType: input.offeredRequesterVehicleType ?? null,
           status: RequestStatus.PENDING,
@@ -1194,6 +1193,19 @@ export class RequestService {
             durationMinutes: winner.toDateTime
               ? Math.round((winner.toDateTime.getTime() - winner.fromDateTime.getTime()) / 60_000)
               : null,
+            about: winner.receiver.profile?.about ?? null,
+            categories: winner.receiver.profile?.categories ?? [],
+            professions: winner.receiver.profile?.professions ?? [],
+            qualification: winner.receiver.profile?.qualification ?? null,
+            languages: winner.receiver.profile?.languages ?? [],
+            availableDays: winner.receiver.profile?.availableDays ?? [],
+            availableTime: winner.receiver.profile?.availableTimeRange ?? null,
+            vehicles: winner.receiver.profile?.vehicles ?? [],
+            aadhaarVerified: winner.receiver.profile?.aadhaarVerified ?? false,
+            needsMateVehicle: winner.needsMateVehicle,
+            neededMateVehicleTypes: winner.neededMateVehicleTypes,
+            offersRequesterVehicle: winner.offersRequesterVehicle,
+            offeredRequesterVehicleType: winner.offeredRequesterVehicleType,
           }
         : null,
     };
@@ -1425,10 +1437,7 @@ export class RequestService {
 
     const instantBooking = Boolean(data.instantBooking);
     const now = new Date();
-    if (
-      !instantBooking &&
-      data.fromDateTime.getTime() < now.getTime() + 15 * 60_000
-    ) {
+    if (!instantBooking && data.fromDateTime.getTime() < now.getTime() + 15 * 60_000) {
       throw new AppError('Scheduled requests must start at least 15 minutes from now', 400);
     }
     const timezoneOffsetMinutes = data.timezoneOffsetMinutes ?? 0;

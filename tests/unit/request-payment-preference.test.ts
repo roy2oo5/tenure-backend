@@ -93,21 +93,31 @@ describe('minimum hourly support amount', () => {
 });
 
 describe('Quick Pick radius', () => {
-  it('defaults to 50 km for clients that omit the radius', () => {
+  it('defaults to 10 km for clients that omit the radius', () => {
     const parsed = createQuickPickSchema.parse({ body: quickPickBody });
-    expect(parsed.body.radiusKm).toBe(50);
+    expect(parsed.body.radiusKm).toBe(10);
   });
 
-  it.each([5, 10, 15, 20, 25, 30, 50, 100])('accepts %i km', (radiusKm) => {
+  it.each([5, 10, 15, 20, 25, 30, 50, 80])('accepts %i km', (radiusKm) => {
     expect(createQuickPickSchema.safeParse({ body: { ...quickPickBody, radiusKm } }).success).toBe(
       true,
     );
   });
 
-  it.each([0, 101, 50.5])('rejects %s km', (radiusKm) => {
+  it.each([0, 85, 100, 50.5])('rejects %s km', (radiusKm) => {
     expect(createQuickPickSchema.safeParse({ body: { ...quickPickBody, radiusKm } }).success).toBe(
       false,
     );
+  });
+});
+
+describe('Quick Pick vehicle preference', () => {
+  it('accepts Ride my vehicle without a vehicle-type filter', () => {
+    expect(
+      createQuickPickSchema.safeParse({
+        body: { ...quickPickBody, offersRequesterVehicle: true },
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -130,16 +140,13 @@ describe('Quick Pick category length', () => {
 });
 
 describe('Quick Pick response time', () => {
-  it.each([1, 2, 3, 4, 5, 8, 10, 12, 15, 20, 30, 60, 120, 180])(
-    'accepts %i minute(s)',
-    (responseTime) => {
-      expect(
-        createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
-      ).toBe(true);
-    },
-  );
+  it.each([1, 2, 3, 4, 5])('accepts %i minute(s)', (responseTime) => {
+    expect(
+      createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
+    ).toBe(true);
+  });
 
-  it.each([0, 6, 21, 1.5])('rejects %s minute(s)', (responseTime) => {
+  it.each([0, 6, 8, 21, 1.5])('rejects %s minute(s)', (responseTime) => {
     expect(
       createQuickPickSchema.safeParse({ body: { ...quickPickBody, responseTime } }).success,
     ).toBe(false);

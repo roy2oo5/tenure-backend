@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { getAppStatus } from '../services/maintenance.service';
+import { getMaintenanceStatusForApi } from '../services/maintenance.service';
 
 const ALLOWED_PATHS = new Set(['/health', '/app-status']);
 
@@ -13,7 +13,7 @@ export const enforceMaintenanceMode = async (
       next();
       return;
     }
-    const status = await getAppStatus();
+    const status = await getMaintenanceStatusForApi();
     if (!status.maintenanceMode) {
       next();
       return;

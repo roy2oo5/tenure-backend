@@ -144,12 +144,12 @@ describe('RequestService', () => {
     it('reports no eligible supporter separately from a response timeout', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([]);
       await expect(RequestService.createQuickPick(1, input)).rejects.toThrow(
-        'No supporter found within 50 km of your selected location.',
+        'No supporter found within 10 km of your selected location.',
       );
       expect(prisma.request.createMany).not.toHaveBeenCalled();
     });
 
-    it('sends Quick Pick only to profiles with Support Based on Request selected', async () => {
+    it('matches supporters whose profile includes the selected support type', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([
         {
           userId: 2,
@@ -158,11 +158,18 @@ describe('RequestService', () => {
           categories: ['Travel Companion'],
         },
       ]);
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
 
-      await expect(RequestService.createQuickPick(1, input)).rejects.toThrow(
-        'No supporter found within 50 km of your selected location.',
-      );
-      expect(prisma.request.createMany).not.toHaveBeenCalled();
+      const result = await RequestService.createQuickPick(1, input);
+
+      expect(result.supporterCount).toBe(1);
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ receiverId: 2 })],
+      });
     });
 
     it('blocks another Quick Pick for self while support is confirmed or running', async () => {
@@ -574,11 +581,11 @@ describe('RequestService', () => {
       });
     });
 
-    it('includes supporters within a selected 100 km radius', async () => {
+    it('includes supporters within an 80 km radius but excludes farther supporters', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([
         {
           userId: 2,
-          latitude: 13.75,
+          latitude: 13.65,
           longitude: 77.5946,
           categories: ['Support Based on Request'],
         },
@@ -590,11 +597,78 @@ describe('RequestService', () => {
         .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
       (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
 
-      const result = await RequestService.createQuickPick(1, { ...input, radiusKm: 100 });
+      const result = await RequestService.createQuickPick(1, { ...input, radiusKm: 80 });
 
       expect(result.supporterCount).toBe(1);
       expect(prisma.request.createMany).toHaveBeenCalledWith({
         data: [expect.objectContaining({ receiverId: 2 })],
+      });
+    });
+
+    it('stores the vehicle preference as information without requiring matching vehicle data', async () => {
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+        },
+      ]);
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        neededMateVehicleTypes: ['two_wheeler'],
+      });
+
+      expect(result.supporterCount).toBe(1);
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            receiverId: 2,
+            needsMateVehicle: true,
+            neededMateVehicleTypes: ['two_wheeler'],
+            offersRequesterVehicle: false,
+          }),
+        ],
+      });
+    });
+
+    it('stores Ride my vehicle without a vehicle-type matching filter', async () => {
+      (prisma.profile.findMany as any).mockResolvedValue([
+        {
+          userId: 2,
+          latitude: 12.972,
+          longitude: 77.595,
+          categories: ['Support Based on Request'],
+        },
+      ]);
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 201, receiverId: 2 }]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+
+      const result = await RequestService.createQuickPick(1, {
+        ...input,
+        offersRequesterVehicle: true,
+      });
+
+      expect(result.supporterCount).toBe(1);
+      expect(prisma.request.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            receiverId: 2,
+            needsMateVehicle: false,
+            neededMateVehicleTypes: [],
+            offersRequesterVehicle: true,
+            offeredRequesterVehicleType: null,
+          }),
+        ],
       });
     });
 
@@ -647,12 +721,12 @@ describe('RequestService', () => {
         .mockResolvedValueOnce([{ receiverId: 2 }]);
 
       await expect(RequestService.createQuickPick(1, input)).rejects.toThrow(
-        'No supporter found within 50 km of your selected location.',
+        'No supporter found within 10 km of your selected location.',
       );
       expect(prisma.request.createMany).not.toHaveBeenCalled();
     });
 
-    it('accepts legacy names for Support Based on Request but excludes specific categories', async () => {
+    it('matches the selected category and supporters open to any support request', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([
         { userId: 2, latitude: 12.972, longitude: 77.595, categories: ['Travel Buddy'] },
         { userId: 3, latitude: 12.972, longitude: 77.595, categories: ['Open to Any'] },
@@ -661,17 +735,23 @@ describe('RequestService', () => {
       (prisma.request.findMany as any)
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ id: 202, receiverId: 3 }]);
-      (prisma.request.createMany as any).mockResolvedValue({ count: 1 });
+        .mockResolvedValueOnce([
+          { id: 201, receiverId: 2 },
+          { id: 202, receiverId: 3 },
+        ]);
+      (prisma.request.createMany as any).mockResolvedValue({ count: 2 });
 
       const result = await RequestService.createQuickPick(1, {
         ...input,
         category: 'Travel Support',
       });
 
-      expect(result.supporterCount).toBe(1);
+      expect(result.supporterCount).toBe(2);
       expect(prisma.request.createMany).toHaveBeenCalledWith({
-        data: [expect.objectContaining({ receiverId: 3 })],
+        data: [
+          expect.objectContaining({ receiverId: 2 }),
+          expect.objectContaining({ receiverId: 3 }),
+        ],
       });
     });
 
@@ -709,6 +789,55 @@ describe('RequestService', () => {
 
       expect(result.state).toBe('timed_out');
       expect(result.responseTimeMinutes).toBe(5);
+    });
+
+    it('returns the accepting supporter profile and selected request details', async () => {
+      (prisma.request.findMany as any).mockResolvedValue([
+        {
+          id: 201,
+          status: RequestStatus.ACCEPTED_BY_RECEIVER,
+          categoryLabel: 'Travel Support',
+          meetLocation: 'Meeting point',
+          quotedHourlyRate: 400,
+          fromDateTime: new Date('2027-06-20T10:00:00.000Z'),
+          toDateTime: new Date('2027-06-20T11:00:00.000Z'),
+          responseDeadlineAt: new Date('2027-06-20T10:05:00.000Z'),
+          createdAt: new Date('2027-06-20T10:00:00.000Z'),
+          receiver: {
+            name: 'Supporter',
+            tenureId: 'TM-102',
+            profile: {
+              fullName: 'Supporter Name',
+              about: 'Friendly and punctual.',
+              categories: ['Travel Support'],
+              professions: ['Guide'],
+              qualification: 'Graduate',
+              languages: ['English'],
+              availableDays: ['MON'],
+              availableTimeRange: '09:00 - 17:00',
+              vehicles: ['Bike'],
+              aadhaarVerified: true,
+            },
+          },
+        },
+      ]);
+
+      const result = await RequestService.getQuickPickStatus(1, 'group-id');
+
+      expect(result.state).toBe('accepted');
+      expect(result.supporter).toMatchObject({
+        name: 'Supporter Name',
+        tenureId: 'TM-102',
+        about: 'Friendly and punctual.',
+        categories: ['Travel Support'],
+        professions: ['Guide'],
+        qualification: 'Graduate',
+        languages: ['English'],
+        availableDays: ['MON'],
+        availableTime: '09:00 - 17:00',
+        vehicles: ['Bike'],
+        aadhaarVerified: true,
+      });
     });
 
     it('stops waiting when every supporter declines before the response deadline', async () => {
@@ -1331,17 +1460,19 @@ describe('RequestService', () => {
         },
       };
       (prisma.user.findUnique as any).mockResolvedValue(mockReceiver);
-      await expect(RequestService.createRequest(1, {
-        receiverId: 2,
-        categoryId: 'hospital',
-        categoryLabel: 'Hospital support',
-        meetLocation: 'Clinic',
-        fromDateTime: new Date('2027-06-20T10:00:00.000Z'),
-        toDateTime: new Date('2027-06-20T11:00:00.000Z'),
-        instantBooking: false,
-        responseTime: 10,
-        message: 'Scheduled request',
-      })).rejects.toThrow('Please choose a meeting time within this companion availability');
+      await expect(
+        RequestService.createRequest(1, {
+          receiverId: 2,
+          categoryId: 'hospital',
+          categoryLabel: 'Hospital support',
+          meetLocation: 'Clinic',
+          fromDateTime: new Date('2027-06-20T10:00:00.000Z'),
+          toDateTime: new Date('2027-06-20T11:00:00.000Z'),
+          instantBooking: false,
+          responseTime: 10,
+          message: 'Scheduled request',
+        }),
+      ).rejects.toThrow('Please choose a meeting time within this companion availability');
 
       expect(prisma.request.create).not.toHaveBeenCalled();
     });

@@ -14,6 +14,10 @@ export const prisma =
     log: env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   });
 
+export const platformPrisma = env.PLATFORM_SETTINGS_DATABASE_URL
+  ? new PrismaClient({ datasourceUrl: env.PLATFORM_SETTINGS_DATABASE_URL })
+  : prisma;
+
 if (env.NODE_ENV !== 'production') {
   globalThis.prisma = prisma;
 }
