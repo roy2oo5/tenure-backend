@@ -1,4 +1,5 @@
 import { prisma } from '../config/database';
+import { profileAcceptsSupportBasedRequests } from '../constants/mate-categories';
 import { Prisma, Profile, RequestStatus, SessionStatus } from '@prisma/client';
 import { generateUniqueTenureId } from '../utils/tenure-id';
 import { AppError } from '../utils/app-error';
@@ -140,11 +141,7 @@ function normalizeCategoryRates(
   }
 
   const selectedCategories = new Set(categories.map((category) => category.trim()).filter(Boolean));
-  if (
-    !selectedCategories.size ||
-    selectedCategories.has('Support Based on Request') ||
-    selectedCategories.has('Open to any')
-  ) {
+  if (!selectedCategories.size || profileAcceptsSupportBasedRequests(categories)) {
     return Prisma.JsonNull;
   }
 

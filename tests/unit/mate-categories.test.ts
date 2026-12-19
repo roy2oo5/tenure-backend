@@ -19,6 +19,7 @@ describe('mate category matching', () => {
 
   it('identifies only profiles that selected Support Based on Request', () => {
     expect(profileAcceptsSupportBasedRequests(['Support Based on Request'])).toBe(true);
+    expect(profileAcceptsSupportBasedRequests([' Request-Based Support '])).toBe(true);
     expect(profileAcceptsSupportBasedRequests(['request'])).toBe(true);
     expect(profileAcceptsSupportBasedRequests(['Open to any'])).toBe(true);
     expect(profileAcceptsSupportBasedRequests(['Shopping Support'])).toBe(false);

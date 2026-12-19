@@ -729,7 +729,7 @@ describe('RequestService', () => {
     it('matches the selected category and supporters open to any support request', async () => {
       (prisma.profile.findMany as any).mockResolvedValue([
         { userId: 2, latitude: 12.972, longitude: 77.595, categories: ['Travel Buddy'] },
-        { userId: 3, latitude: 12.972, longitude: 77.595, categories: ['Open to Any'] },
+        { userId: 3, latitude: 12.972, longitude: 77.595, categories: ['Request-Based Support'] },
         { userId: 4, latitude: 12.972, longitude: 77.595, categories: ['Shopping Support'] },
       ]);
       (prisma.request.findMany as any)
@@ -749,8 +749,8 @@ describe('RequestService', () => {
       expect(result.supporterCount).toBe(2);
       expect(prisma.request.createMany).toHaveBeenCalledWith({
         data: [
-          expect.objectContaining({ receiverId: 2 }),
-          expect.objectContaining({ receiverId: 3 }),
+          expect.objectContaining({ receiverId: 2, categoryLabel: 'Travel Support' }),
+          expect.objectContaining({ receiverId: 3, categoryLabel: 'Travel Support' }),
         ],
       });
     });
@@ -885,6 +885,28 @@ describe('RequestService', () => {
   });
 
   describe('createRequest', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-06-20T08:00:00.000Z'));
+    });
+
+    it('rejects a scheduled request after midnight in the requester timezone', async () => {
+      vi.setSystemTime(new Date('2027-06-20T18:10:00.000Z'));
+      (prisma.user.findUnique as any).mockResolvedValue({ id: 2, profile: {} });
+
+      await expect(
+        RequestService.createRequest(1, {
+          receiverId: 2,
+          categoryId: 'study',
+          categoryLabel: 'Study Partner',
+          meetLocation: 'Library',
+          fromDateTime: new Date('2027-06-20T18:40:00.000Z'),
+          timezoneOffsetMinutes: 330,
+        }),
+      ).rejects.toThrow('Scheduled requests can only be made for today');
+      expect(prisma.request.create).not.toHaveBeenCalled();
+    });
+
     it('should enforce the hourly request limit per receiver', async () => {
       (prisma.request.count as any).mockResolvedValue(5);
 
@@ -936,7 +958,7 @@ describe('RequestService', () => {
       ).rejects.toThrow('The target companion user does not exist');
     });
 
-    it('should successfully create a request and return it in frontend mapped format', async () => {
+    it('keeps the selected support type on a normal request to a request-based supporter', async () => {
       const mockReceiver = {
         id: 2,
         name: 'Jane Doe',
@@ -944,6 +966,7 @@ describe('RequestService', () => {
         profile: {
           fullName: 'Jane Doe Profile',
           profilePhoto: 'https://example.com/avatar.jpg',
+          categories: ['Request-Based Support'],
           availableDays: ['SUN'],
           availableTimeRange: '9:00 AM - 5:00 PM',
         },
@@ -977,7 +1000,16 @@ describe('RequestService', () => {
         message: 'Let us study together',
       });
 
-      expect(prisma.request.create).toHaveBeenCalled();
+      expect(prisma.request.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ categoryLabel: 'Study Partner', quotedHourlyRate: null }),
+      });
+      (prisma.request.findMany as any)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { ...mockRequest, sender: { id: 1, name: 'Requester' }, receiver: mockReceiver },
+        ]);
+      const { received } = await RequestService.listUserRequests(2);
+      expect(received[0].categoryLabel).toBe('Study Partner');
       expect(result.id).toBe(101);
       expect(result.direction).toBe('sent');
       expect(result.mateUserId).toBe(2);
@@ -1061,6 +1093,7 @@ describe('RequestService', () => {
     });
 
     it('requires Book for Someone Else only on the date of confirmed scheduled support', async () => {
+      vi.setSystemTime(new Date('2027-07-05T08:00:00.000Z'));
       const fifth = new Date('2027-07-05T10:00:00.000Z');
       const sixth = new Date('2027-07-06T10:00:00.000Z');
       const confirmed = { id: 100, fromDateTime: fifth, toDateTime: null, receiverId: 3 };
@@ -1087,6 +1120,7 @@ describe('RequestService', () => {
         }),
       ).rejects.toThrow('This date is fully booked by a confirmed scheduled meet');
 
+      vi.setSystemTime(new Date('2027-07-06T08:00:00.000Z'));
       vi.clearAllMocks();
       (prisma.user.findUnique as any).mockResolvedValue({
         id: 2,
@@ -1187,6 +1221,7 @@ describe('RequestService', () => {
     });
 
     it('rejects a fourth someone else request on the selected date', async () => {
+      vi.setSystemTime(new Date('2027-06-20T19:00:00.000Z'));
       (prisma.user.findUnique as any).mockResolvedValue({ id: 2, profile: {} });
       (prisma.request.count as any)
         .mockResolvedValueOnce(0) // Hourly request limit.
@@ -1266,7 +1301,7 @@ describe('RequestService', () => {
 
     it('allows scheduled requests within supporter availability', async () => {
       vi.useFakeTimers();
-      vi.setSystemTime(new Date('2027-06-19T08:00:00.000Z'));
+      vi.setSystemTime(new Date('2027-06-20T08:00:00.000Z'));
       const receiver = {
         id: 3,
         name: 'Another Supporter',
@@ -1514,7 +1549,7 @@ describe('RequestService', () => {
 
     it('should reject a request on a weekday outside the receiver availability', async () => {
       vi.useFakeTimers();
-      vi.setSystemTime(new Date('2027-06-20T00:00:00.000Z'));
+      vi.setSystemTime(new Date('2027-06-27T00:00:00.000Z'));
       (prisma.user.findUnique as any).mockResolvedValue({
         id: 2,
         profile: {
@@ -1541,7 +1576,7 @@ describe('RequestService', () => {
 
     it('should reject a request outside the receiver hours in the selected timezone', async () => {
       vi.useFakeTimers();
-      vi.setSystemTime(new Date('2027-06-20T00:00:00.000Z'));
+      vi.setSystemTime(new Date('2027-06-24T00:00:00.000Z'));
       (prisma.user.findUnique as any).mockResolvedValue({
         id: 2,
         profile: {
@@ -1776,6 +1811,7 @@ describe('RequestService', () => {
       expect(result.received[0].status).toBe('pending');
       expect(result.received[0].instantBooking).toBe(true);
       expect(result.received[0].quickPickGroupId).toBe('quick-pick-group');
+      expect(result.received[0].categoryLabel).toBe('Hospital support');
       expect(result.received[0].activeInRequestSections).toBe(true);
     });
 

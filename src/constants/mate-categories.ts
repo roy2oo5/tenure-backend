@@ -126,28 +126,21 @@ export function profileMatchesCategory(
     return true;
   }
 
-  const acceptsAnySpecificRequest = profileCategories.some((category) => {
-    const normalized = category.trim().toLowerCase();
-    return (
-      normalized === 'request' ||
-      normalized === 'support based on request' ||
-      normalized === 'open to any' ||
-      normalized === 'open to any support request'
-    );
-  });
-  if (acceptsAnySpecificRequest) {
+  if (profileAcceptsSupportBasedRequests(profileCategories)) {
     return true;
   }
 
   return profileCategories.some((category) => variants.has(category.trim().toLowerCase()));
 }
 
+const requestCategoryVariants = new Set([
+  'request-based support',
+  ...getCategoryMatchVariants('request').map((value) => value.toLowerCase()),
+]);
+
 /** Whether a profile explicitly accepts custom, request-based support work. */
 export function profileAcceptsSupportBasedRequests(profileCategories: string[]): boolean {
-  const requestVariants = new Set(
-    getCategoryMatchVariants('Support Based on Request').map((value) => value.toLowerCase()),
-  );
   return profileCategories.some((category) =>
-    requestVariants.has(category.trim().toLowerCase()),
+    requestCategoryVariants.has(category.trim().toLowerCase()),
   );
 }

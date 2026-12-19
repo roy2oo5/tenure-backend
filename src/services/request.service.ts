@@ -5,7 +5,11 @@ import { NotificationService } from './notification.service';
 import { sendToUserForRequest, sendGlobalToAll, sendGlobalToUser } from './websocket.service';
 import { randomInt, randomUUID } from 'crypto';
 import { otpProximityForRequest } from '../utils/otp-proximity';
-import { getCategoryMatchVariants, profileMatchesCategory } from '../constants/mate-categories';
+import {
+  getCategoryMatchVariants,
+  profileAcceptsSupportBasedRequests,
+  profileMatchesCategory,
+} from '../constants/mate-categories';
 import { deleteExpiredMessages } from './message-retention.service';
 import { RealtimeMessageService } from './realtime-message.service';
 import {
@@ -580,20 +584,13 @@ const hasUserProvidedEmail = (email?: string | null): boolean => {
   return Boolean(normalized && !/^phone_\d+@tenure\.app$/.test(normalized));
 };
 
-const isRequestBasedProfile = (profile?: Profile | null): boolean =>
-  Boolean(
-    profile?.categories?.some((category) => {
-      const normalized = category.trim().toLowerCase();
-      return normalized === 'support based on request' || normalized === 'open to any';
-    }),
-  );
-
 const fixedHourlyRateForRequest = (
   profile: Profile | null | undefined,
   categoryLabel: string,
 ): number | null => {
-  if (!profile || isRequestBasedProfile(profile)) return null;
-  if (!profile.categories?.length) return null;
+  if (!profile?.categories?.length || profileAcceptsSupportBasedRequests(profile.categories)) {
+    return null;
+  }
   const variants = new Set(
     [categoryLabel, ...getCategoryMatchVariants(categoryLabel)].map((value) =>
       value.trim().toLowerCase(),
@@ -1437,11 +1434,17 @@ export class RequestService {
 
     const instantBooking = Boolean(data.instantBooking);
     const now = new Date();
-    if (!instantBooking && data.fromDateTime.getTime() < now.getTime() + 15 * 60_000) {
-      throw new AppError('Scheduled requests must start at least 15 minutes from now', 400);
-    }
     const timezoneOffsetMinutes = data.timezoneOffsetMinutes ?? 0;
     const selectedDay = localDayBounds(data.fromDateTime, timezoneOffsetMinutes);
+    if (!instantBooking) {
+      const today = localDayBounds(now, timezoneOffsetMinutes);
+      if (data.fromDateTime < today.start || data.fromDateTime >= today.end) {
+        throw new AppError('Scheduled requests can only be made for today', 400);
+      }
+      if (data.fromDateTime.getTime() < now.getTime() + 15 * 60_000) {
+        throw new AppError('Scheduled requests must start at least 15 minutes from now', 400);
+      }
+    }
 
     if (instantBooking && data.bookingFor !== 'someone_else') {
       const activeSupport = await prisma.request.findFirst({
